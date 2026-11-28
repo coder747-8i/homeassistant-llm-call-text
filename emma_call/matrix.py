@@ -41,7 +41,7 @@ class MatrixError(RuntimeError):
 
 
 async def create_private_room(client: nio.AsyncClient, name: str, owner: str) -> str | None:
-    """Create an unencrypted direct chat with owner where members can join calls."""
+    """Start an unencrypted direct chat with owner (calls allowed) and invite them."""
     resp = await client.room_create(
         name=name,
         topic=f"Text or call {name}, your Home Assistant assistant",
@@ -64,6 +64,24 @@ async def create_private_room(client: nio.AsyncClient, name: str, owner: str) ->
         log.error("could not create a room: %s", resp.message)
         return None
     return resp.room_id
+
+
+async def mark_direct(http: aiohttp.ClientSession, client: nio.AsyncClient, user_id: str,
+                      room_id: str, verify_ssl: bool = True) -> None:
+    """Record room_id as the bot's direct chat with user_id (m.direct account data)."""
+    url = f"{client.homeserver}/_matrix/client/v3/user/{quote(client.user_id)}/account_data/m.direct"
+    headers = {"Authorization": f"Bearer {client.access_token}"}
+    try:
+        async with http.get(url, headers=headers, ssl=verify_ssl) as r:
+            direct = await r.json() if r.status == 200 else {}
+        rooms = direct.setdefault(user_id, [])
+        if room_id not in rooms:
+            rooms.append(room_id)
+        async with http.put(url, headers=headers, json=direct, ssl=verify_ssl) as r:
+            if r.status != 200:
+                log.warning("could not mark %s as a direct chat: HTTP %s", room_id, r.status)
+    except aiohttp.ClientError as err:
+        log.warning("could not mark %s as a direct chat: %s", room_id, err)
 
 
 class Matrix:
@@ -169,21 +187,17 @@ class Matrix:
         return room_id
 
     async def mark_direct(self, user_id: str, room_id: str) -> None:
-        """Record the room as a direct chat with user_id in the bot's m.direct."""
-        url = (f"{self.client.homeserver}/_matrix/client/v3/user/{quote(self.user_id)}"
-               "/account_data/m.direct")
-        headers = {"Authorization": f"Bearer {self.client.access_token}"}
+        await mark_direct(self.http, self.client, user_id, room_id, self.cfg.verify_ssl)
+
+    async def ensure_display_name(self, name: str) -> None:
+        """Keep the bot's Matrix display name equal to the assistant's name."""
         try:
-            async with self.http.get(url, headers=headers, ssl=self.cfg.verify_ssl) as r:
-                direct = await r.json() if r.status == 200 else {}
-            rooms = direct.setdefault(user_id, [])
-            if room_id not in rooms:
-                rooms.append(room_id)
-            async with self.http.put(url, headers=headers, json=direct, ssl=self.cfg.verify_ssl) as r:
-                if r.status != 200:
-                    log.warning("could not mark %s as a direct chat: HTTP %s", room_id, r.status)
-        except aiohttp.ClientError as err:
-            log.warning("could not mark %s as a direct chat: %s", room_id, err)
+            resp = await self.client.get_displayname()
+            if getattr(resp, "displayname", None) != name:
+                await self.client.set_displayname(name)
+                log.info("display name set to %s", name)
+        except Exception as err:
+            log.warning("could not set the display name: %s", err)
 
     async def is_encrypted(self, room_id: str) -> bool:
         try:

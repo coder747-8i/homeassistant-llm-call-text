@@ -157,10 +157,15 @@ async def run(config_path: str) -> None:
         await matrix.login()
         await matrix.join_rooms()
         app = App(cfg, matrix, http)
+        await matrix.ensure_display_name(cfg.name)
+        if not matrix.room_ids:
+            owner = cfg.matrix.allowed_users[0]
+            log.info("no chats yet: starting a direct chat with %s", owner)
+            room_id = await matrix.create_private_chat(cfg.name, owner)
+            if room_id:
+                await matrix.send_notice(room_id, f"Hi, I'm {cfg.name}. Text me here, or press call to talk to me.")
         for room_id in matrix.room_ids:
             app.watcher(room_id)
-        if not matrix.room_ids:
-            log.warning("The bot isn't in any room yet: invite it from Element X, or run 'emma-call setup'.")
 
         async def periodic() -> None:
             while True:  # catches expired memberships and anything sync missed
@@ -199,8 +204,8 @@ async def new_chat(config_path: str) -> int:
         matrix = Matrix(cfg.matrix, cfg.state_dir, http)
         await matrix.login()
         try:
-            await matrix.client.set_displayname(cfg.name)
-            print(f"Display name set to {cfg.name}")
+            await matrix.ensure_display_name(cfg.name)
+            print(f"Display name: {cfg.name}")
             room_id = await matrix.create_private_chat(cfg.name, owner)
             if room_id is None:
                 print("Could not create the chat (see the error above)")

@@ -6,11 +6,11 @@ emma-call is a Matrix bot that turns your Home Assistant Assist agent (built-in,
 into a contact you can **message** and **phone** from Element X or any Element Call client. It
 runs natively on Debian, with no Docker.
 
-- **Text it:** "turn off the kitchen lights", "what's the weather tomorrow?". It shows a typing indicator, replies in the room and remembers the conversation.
-- **Call it:** press call in the room, talk, and it answers out loud. It listens with Whisper, thinks with Home Assistant, speaks with Kokoro, and you can interrupt it.
+- **Text it:** "turn off the kitchen lights", "what's the weather tomorrow?". It shows a typing indicator, replies in your chat and remembers the conversation.
+- **Call it:** press call in the chat, talk, and it answers out loud. It listens with Whisper, thinks with Home Assistant, speaks with Kokoro, and you can interrupt it.
 - **Fast commands:** plain commands go to Home Assistant's built-in agent first and run instantly; everything else goes to your AI agent.
 - **Locked down:** only Matrix IDs you list can talk to it. Anyone else who invites it gets one polite reply ("I'm an AI assistant for Sam, I can't talk to you") and it leaves.
-- **Easy setup:** `sudo emma-call setup` asks for your server, the bot's login and your Home Assistant token, checks each one, and creates a private room with you.
+- **Easy setup:** `sudo emma-call setup` asks for your server, the bot's login and your Home Assistant token, checks each one, and the bot reaches out to you with a direct chat.
 
 ```
 Element X ──text──▶ Matrix ──▶ emma-call ──▶ Home Assistant (conversation API) ──▶ reply
@@ -43,7 +43,7 @@ questions:
 4. Your Matrix ID (and anyone else allowed)
 5. Home Assistant URL + token, and which conversation agent answers
 6. Voice calls on or off
-7. "Create a private room with you now?" Say yes, then accept the invite in Element X.
+7. The bot sends you a direct chat (under the name you chose): accept the invite in Element X.
 
 Then message the bot, or press **call**.
 
@@ -78,7 +78,8 @@ so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, vo
 
 ## Notes
 
-- **Rooms must be unencrypted.** The bot can't read encrypted rooms. Element X encrypts every chat it creates, so if you invite the bot to one (or write to it in one), it opens a new unencrypted chat with you, sends you the invite, and leaves the encrypted room. Only people in `allowed_users` get this invite. Setup can also create the chat for you. Calls in unencrypted rooms are unencrypted too, so your server sees the audio.
+- **Chats must be unencrypted.** The bot can't read encrypted chats, so it starts its own unencrypted direct chat with you (at setup, and on start-up if it has none). Element X encrypts every chat *you* create, so if you invite the bot to one, it sends you its own direct chat instead and leaves. Only people in `allowed_users` get these invites. Calls in unencrypted chats are unencrypted too, so your server sees the audio.
+- **Name:** the bot's display name always follows the assistant name from setup.
 - **Calls** work with clients that use Element Call: Element X, Element Web/Desktop with Element Call, Cinny. Legacy 1:1 VoIP calls aren't supported.
 - **Security:** anyone in `allowed_users` can do whatever your Home Assistant agent can, including unlocking doors if those are exposed to Assist. Keep the list short.
 - Settings live in `/etc/emma/emma-call.yaml` (see `config/emma-call.yaml.example`), and logs in `journalctl -u emma-call -f`.
@@ -87,10 +88,10 @@ so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, vo
 
 | Symptom | Fix |
 |---|---|
-| Bot doesn't reply to texts | `journalctl -u emma-call`; check that you're in `allowed_users` and the room isn't encrypted |
+| Bot doesn't reply to texts | `journalctl -u emma-call`; check that you're in `allowed_users` and the chat isn't encrypted |
 | Login fails on ESS / MAS | Use an access token: `mas-cli manage issue-compatibility-token <bot>` |
-| Call button missing | Room created outside Element: let members send `org.matrix.msc3401.call.member` (setup's room already does) |
-| Only a video-call button | Element X shows the audio button only in rooms it treats as a direct chat. The video button starts the same call: turn your camera off. |
+| Call button missing | Chat created outside the bot: let members send `org.matrix.msc3401.call.member` (the bot's own chats already do) |
+| Only a video-call button | Element X shows the audio button only in chats it treats as a direct chat (try `sudo emma-call new-chat`). The video button starts the same call: turn your camera off. |
 | Bot joins the call but is silent | `systemctl status emma-kokoro` |
 | Bot can't hear you | `systemctl status emma-whisper` |
 | "can't reach Home Assistant" | URL/token in setup; network path to Home Assistant |

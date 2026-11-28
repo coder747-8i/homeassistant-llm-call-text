@@ -1,7 +1,7 @@
 """`emma-call setup`: answer a few questions in the terminal, get a working bot.
 
 Checks every answer as it goes (Matrix login, Home Assistant token, voice services),
-creates a private unencrypted room with you, writes the config and starts the service.
+starts a direct chat with you, writes the config and starts the service.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import aiohttp
 import nio
 import yaml
 
-from .matrix import create_private_room
+from .matrix import create_private_room, mark_direct
 
 SERVICE_USER = "emma"
 STATE_DIR = "/var/lib/emma/emma-call"
@@ -127,10 +127,14 @@ async def matrix_token_login(base: str, token: str) -> nio.AsyncClient | str:
     return client
 
 
-async def create_room(client: nio.AsyncClient, name: str, owner: str) -> str | None:
+async def start_direct_chat(http: aiohttp.ClientSession, client: nio.AsyncClient, name: str, owner: str) -> str | None:
     room_id = await create_private_room(client, name, owner)
     if room_id is None:
-        fail("could not create the room (see the error above)")
+        fail("could not start the direct chat (see the error above)")
+        return None
+    await mark_direct(http, client, owner, room_id)
+    await client.room_send(room_id, "m.room.message", {
+        "msgtype": "m.notice", "body": f"Hi, I'm {name}. Text me here, or press call to talk to me."})
     return room_id
 
 
@@ -352,16 +356,16 @@ async def run_setup(config_path: str) -> int:
                 ok(f"Kokoro voice {kokoro['voice']}")
         greeting = oc.get("greeting") or f"Hi, it's {name}. What can I do for you?"
 
-        # --- room
-        print(f"\n{B}6. {name}'s room{X}")
+        # --- direct chat
+        print(f"\n{B}6. Direct chat{X}")
         rooms = list(om.get("rooms") or [])
-        if yes(f"Create a private room with you and {name} now? (unencrypted, calls allowed)", not rooms):
-            room_id = await create_room(client, name, owner)
+        if not rooms or owner not in (om.get("allowed_users") or []) or yes(
+            f"{name} already has a chat with you. Start a new direct chat anyway?", False
+        ):
+            room_id = await start_direct_chat(http, client, name, owner)
             if room_id:
                 rooms = [room_id] + [r for r in rooms if r != room_id]
-                ok(f"room created and you're invited: accept it in Element X ({room_id})")
-        else:
-            print(f"  You can also invite {client.user_id} to any unencrypted room; it joins automatically.")
+                ok(f"{name} sent you a direct chat: accept the invite in Element X")
 
         state_dir = old.get("state_dir", STATE_DIR)
         if client.access_token and not token:
@@ -393,5 +397,5 @@ async def run_setup(config_path: str) -> int:
     print()
     ok(f"saved {path}")
     restart_service()
-    print(f"\n{B}Done!{X} In Element X, open the room with {name}: send a message, or press call.\n")
+    print(f"\n{B}Done!{X} In Element X, accept {name}'s invite, then send a message or press call.\n")
     return 0
