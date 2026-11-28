@@ -95,7 +95,8 @@ class Matrix:
         )
         self._well_known_rtc: str | None = None
         # Configured rooms, resolved to room IDs (config may use #aliases).
-        self.room_ids: set[str] = {r for r in cfg.rooms if r.startswith("!")}
+        # Rooms the bot is actually in (filled by join_rooms and invites).
+        self.room_ids: set[str] = set()
 
     # ---------- login ----------
     @property
@@ -169,7 +170,7 @@ class Matrix:
         for room in self.cfg.rooms:
             resp = await self.client.join(room)
             if isinstance(resp, nio.JoinError):
-                log.error("Could not join %s: %s (invite the bot to the room first)", room, resp.message)
+                log.warning("skipping %s from the config: %s", room, resp.message)
             else:
                 self.room_ids.add(resp.room_id)
         joined = await self.client.joined_rooms()
