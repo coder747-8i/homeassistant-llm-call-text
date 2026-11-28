@@ -1,0 +1,131 @@
+"""Configuration: one YAML file (keep it chmod 600, it holds secrets)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass
+class MatrixConfig:
+    homeserver: str
+    user_id: str
+    password: str = ""
+    access_token: str = ""
+    rooms: list[str] = field(default_factory=list)
+    allowed_users: list[str] = field(default_factory=list)
+    # Optional: LiveKit JWT service URL. Normally taken from the caller's call
+    # membership or the server's .well-known, so leave empty.
+    livekit_service_url: str = ""
+    device_name: str = "Emma voice calls"
+    verify_ssl: bool = True
+
+
+@dataclass
+class HomeAssistantConfig:
+    url: str
+    token: str
+    # The AI conversation agent (Ollama). Used for anything the built-in
+    # agent does not understand.
+    agent_id: str = "conversation.home_assistant"
+    # Try Home Assistant's built-in, instant agent first (like "prefer local
+    # intents" in a voice pipeline). Falls back to agent_id when it doesn't match.
+    local_first: bool = True
+    language: str = "en"
+    timeout_s: float = 60.0
+
+
+@dataclass
+class WhisperConfig:
+    host: str = "127.0.0.1"
+    port: int = 10300
+    language: str = "en"
+
+
+@dataclass
+class KokoroConfig:
+    url: str = "http://127.0.0.1:8880/v1"
+    model: str = "kokoro"
+    voice: str = "bf_isabella"
+    speed: float = 1.0
+
+
+@dataclass
+class CallConfig:
+    # Answer Element Call voice calls.
+    enabled: bool = True
+    greeting: str = "Hi, it's Emma. What can I do for you?"
+    goodbye_on_error: str = "Sorry, I can't reach Home Assistant right now."
+    # Silero VAD: speech probability needed to count a 32 ms chunk as speech.
+    vad_threshold: float = 0.5
+    # How long you must be quiet before Emma treats your sentence as finished.
+    end_silence_ms: int = 700
+    # Ignore blips shorter than this.
+    min_speech_ms: int = 250
+    # Longest single request.
+    max_utterance_s: float = 20.0
+    # Talking over Emma stops her (needs echo cancellation on the phone, which
+    # Element X has).
+    barge_in: bool = True
+    barge_in_ms: int = 350
+    # Leave the call when no other participant is connected for this long.
+    alone_timeout_s: float = 20.0
+
+
+@dataclass
+class TextConfig:
+    # Answer text messages in the bot's rooms.
+    enabled: bool = True
+    # Shown when Home Assistant can't be reached.
+    error_reply: str = "Sorry, I can't reach Home Assistant right now."
+
+
+@dataclass
+class Config:
+    matrix: MatrixConfig
+    home_assistant: HomeAssistantConfig
+    whisper: WhisperConfig = field(default_factory=WhisperConfig)
+    kokoro: KokoroConfig = field(default_factory=KokoroConfig)
+    call: CallConfig = field(default_factory=CallConfig)
+    text: TextConfig = field(default_factory=TextConfig)
+    name: str = "Emma"
+    state_dir: str = "/var/lib/emma-call"
+    vad_model: str = "/opt/emma/models/silero_vad.onnx"
+    log_level: str = "INFO"
+
+
+def _section(cls: type, data: dict[str, Any] | None, name: str) -> Any:
+    data = dict(data or {})
+    known = set(cls.__dataclass_fields__)
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Unknown setting(s) in '{name}': {', '.join(sorted(unknown))}")
+    return cls(**data)
+
+
+def load_config(path: str | Path) -> Config:
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    for required in ("matrix", "home_assistant"):
+        if required not in raw:
+            raise ValueError(f"Config is missing the '{required}' section")
+    cfg = Config(
+        matrix=_section(MatrixConfig, raw.get("matrix"), "matrix"),
+        home_assistant=_section(HomeAssistantConfig, raw.get("home_assistant"), "home_assistant"),
+        whisper=_section(WhisperConfig, raw.get("whisper"), "whisper"),
+        kokoro=_section(KokoroConfig, raw.get("kokoro"), "kokoro"),
+        call=_section(CallConfig, raw.get("call"), "call"),
+        text=_section(TextConfig, raw.get("text"), "text"),
+        name=raw.get("name", "Emma"),
+        state_dir=raw.get("state_dir", "/var/lib/emma-call"),
+        vad_model=raw.get("vad_model", "/opt/emma/models/silero_vad.onnx"),
+        log_level=raw.get("log_level", "INFO"),
+    )
+    m = cfg.matrix
+    if not (m.password or m.access_token):
+        raise ValueError("matrix: set either password or access_token")
+    if not m.allowed_users:
+        raise ValueError("matrix.allowed_users: list the Matrix IDs allowed to talk to the bot")
+    return cfg

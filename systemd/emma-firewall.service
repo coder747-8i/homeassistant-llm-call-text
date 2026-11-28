@@ -1,0 +1,13 @@
+[Unit]
+Description=Emma: only allow her ports from Tailscale and localhost
+After=network-pre.target
+Before=emma-whisper.service emma-voice-bridge.service emma-searxng.service ollama.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/emma/emma-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet emma
+
+[Install]
+WantedBy=multi-user.target

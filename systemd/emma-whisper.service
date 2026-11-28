@@ -1,0 +1,19 @@
+[Unit]
+Description=Emma: Whisper speech-to-text (Wyoming, port 10300)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=emma
+Group=emma
+EnvironmentFile=/etc/emma/emma.env
+ExecStart=/opt/emma/whisper/bin/python -m wyoming_faster_whisper \
+  --uri tcp://0.0.0.0:10300 --data-dir /var/lib/emma/whisper \
+  --model ${WHISPER_MODEL} --language ${WHISPER_LANGUAGE} --beam-size ${WHISPER_BEAM_SIZE} \
+  --cpu-threads ${WHISPER_CPU_THREADS} --device cpu
+Restart=always
+RestartSec=5
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

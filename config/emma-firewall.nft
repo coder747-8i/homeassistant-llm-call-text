@@ -1,0 +1,11 @@
+# Emma's ports are reachable only over Tailscale (and from this box itself).
+# Loaded by emma-firewall.service. Doesn't touch any other firewall rules.
+table inet emma
+delete table inet emma
+table inet emma {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname { "lo", "tailscale0" } accept
+    tcp dport { 10300, 10310, 11434, 8888, 8880 } drop
+  }
+}

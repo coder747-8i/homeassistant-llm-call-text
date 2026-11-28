@@ -1,0 +1,25 @@
+[project]
+name = "emma-call"
+version = "0.1.0"
+description = "Lets you phone Emma (Home Assistant) from an Element X / Element Call voice call"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "livekit>=1.0,<2",
+    "matrix-nio>=0.25,<1",
+    "aiohttp>=3.9",
+    "wyoming>=1.6,<2",
+    "onnxruntime>=1.17",
+    "numpy>=1.26",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+emma-call = "emma_call.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["emma_call"]

@@ -1,0 +1,17 @@
+[Unit]
+Description=Emma: SearXNG web search (port 8888)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=emma
+Group=emma
+WorkingDirectory=/opt/emma/searxng
+Environment=SEARXNG_SETTINGS_PATH=/etc/emma/searxng.yml
+Environment=GRANIAN_INTERFACE=wsgi GRANIAN_HOST=0.0.0.0 GRANIAN_PORT=8888 GRANIAN_WEBSOCKETS=false GRANIAN_BLOCKING_THREADS=4
+ExecStart=/opt/emma/searxng-venv/bin/granian searx.webapp:app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

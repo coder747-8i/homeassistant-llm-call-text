@@ -1,0 +1,6 @@
+emma-call
+Copyright 2026 the emma-call contributors
+
+The MatrixRTC (Element Call) membership format in emma_call/rtc_events.py is
+adapted from MindRoom (https://github.com/mindroom-ai/mindroom),
+Copyright MindRoom contributors, licensed under the Apache License 2.0.

@@ -1,0 +1,21 @@
+[Unit]
+Description=Emma: Kokoro voice engine (OpenAI-style API on 127.0.0.1:8880)
+After=network-online.target
+
+[Service]
+User=emma
+Group=emma
+WorkingDirectory=/opt/emma/kokoro
+EnvironmentFile=/etc/emma/emma.env
+Environment=USE_GPU=false DEVICE=cpu PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/emma/kokoro:/opt/emma/kokoro/api
+Environment=MODEL_DIR=src/models VOICES_DIR=src/voices/v1_0 WEB_PLAYER_PATH=/opt/emma/kokoro/web
+Environment=PHONEMIZER_ESPEAK_PATH=/usr/bin PHONEMIZER_ESPEAK_DATA=/usr/share/espeak-ng-data ESPEAK_DATA_PATH=/usr/share/espeak-ng-data
+Environment=LD_PRELOAD=libjemalloc.so.2 MALLOC_CONF=oversize_threshold:0,background_thread:true,dirty_decay_ms:30000,muzzy_decay_ms:30000
+ExecStart=/opt/emma/kokoro/.venv/bin/python -m uvicorn api.src.main:app --host 127.0.0.1 --port 8880
+Restart=always
+RestartSec=5
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

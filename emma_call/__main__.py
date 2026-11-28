@@ -1,0 +1,170 @@
+"""emma-call: text and call your Home Assistant assistant from Element X.
+
+  emma-call setup                 interactive setup (writes the config)
+  emma-call run [--config FILE]   run the bot (what the systemd service does)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import signal
+import sys
+
+import aiohttp
+
+from . import __version__
+from .call import RoomWatcher
+from .config import Config, load_config
+from .matrix import Matrix
+from .services import HomeAssistantBrain
+
+log = logging.getLogger("emma_call")
+
+DEFAULT_CONFIG = "/etc/emma/emma-call.yaml"
+
+
+class App:
+    """Receives everything from Matrix sync and routes it to text chat or calls."""
+
+    def __init__(self, cfg: Config, matrix: Matrix, http: aiohttp.ClientSession) -> None:
+        self.cfg = cfg
+        self.matrix = matrix
+        self.http = http
+        self.watchers: dict[str, RoomWatcher] = {}
+        self.chats: dict[str, HomeAssistantBrain] = {}
+        self.chat_locks: dict[str, asyncio.Lock] = {}
+        self.warned_encrypted: set[str] = set()
+        self.tasks: set[asyncio.Task] = set()
+
+    def spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    def watcher(self, room_id: str) -> RoomWatcher:
+        if room_id not in self.watchers:
+            self.watchers[room_id] = RoomWatcher(self.cfg, self.matrix, self.http, room_id)
+        return self.watchers[room_id]
+
+    # ---- SyncHandler ----
+    async def on_call_signal(self, room_id: str, rang: bool) -> None:
+        if not self.cfg.call.enabled:
+            return
+        self.spawn(self.watcher(room_id).signal(rang))
+
+    async def on_new_room(self, room_id: str) -> None:
+        self.watcher(room_id)
+        await self.matrix.send_notice(
+            room_id, f"Hi, I'm {self.cfg.name}. Text me here, or press call to talk to me."
+        )
+
+    async def on_encrypted(self, room_id: str) -> None:
+        if room_id in self.warned_encrypted:
+            return
+        self.warned_encrypted.add(room_id)
+        await self.matrix.send_notice(
+            room_id,
+            f"This room is encrypted, so {self.cfg.name} can't read it. "
+            "Make a new room with encryption turned off (or run 'emma-call setup' to create one).",
+        )
+
+    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
+        if not self.cfg.text.enabled:
+            return
+        self.spawn(self._answer_text(room_id, sender, body, event_id))
+
+    async def _answer_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
+        lock = self.chat_locks.setdefault(room_id, asyncio.Lock())
+        async with lock:  # answer messages in order
+            brain = self.chats.get(room_id)
+            if brain is None:
+                brain = self.chats[room_id] = HomeAssistantBrain(self.cfg.home_assistant, self.http)
+            if event_id:
+                await self.matrix.mark_read(room_id, event_id)
+            await self.matrix.typing(room_id, True)
+            log.info("text from %s: %s", sender, body)
+            try:
+                reply = await brain.ask(body)
+            except Exception as err:
+                log.error("Home Assistant failed: %s", err)
+                reply = self.cfg.text.error_reply
+            finally:
+                await self.matrix.typing(room_id, False)
+            log.info("%s: %s", self.cfg.name, reply)
+            await self.matrix.send_text(room_id, reply or "(no answer)")
+
+
+async def run(config_path: str) -> None:
+    cfg = load_config(config_path)
+    logging.getLogger().setLevel(cfg.log_level.upper())
+    if cfg.log_level.upper() != "DEBUG":
+        # libwebrtc logs harmless SDP/codec warnings on every call
+        logging.getLogger("livekit").setLevel(logging.CRITICAL)
+    log.info("emma-call %s starting as %s", __version__, cfg.name)
+
+    async with aiohttp.ClientSession() as http:
+        matrix = Matrix(cfg.matrix, cfg.state_dir, http)
+        await matrix.login()
+        await matrix.join_rooms()
+        app = App(cfg, matrix, http)
+        for room_id in matrix.room_ids:
+            app.watcher(room_id)
+        if not matrix.room_ids:
+            log.warning("The bot isn't in any room yet: invite it from Element X, or run 'emma-call setup'.")
+
+        async def periodic() -> None:
+            while True:  # catches expired memberships and anything sync missed
+                await asyncio.sleep(15)
+                if not cfg.call.enabled:
+                    continue
+                for w in list(app.watchers.values()):
+                    await w.reconcile()
+
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+
+        tasks = [asyncio.create_task(matrix.sync_forever(app)), asyncio.create_task(periodic())]
+        log.info("ready: text or call %s from Element X", cfg.name)
+        stop_task = asyncio.create_task(stop.wait())
+        done, _ = await asyncio.wait([stop_task, *tasks], return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            if t is not stop_task and t.exception():
+                log.error("stopped because of an error: %r", t.exception())
+        log.info("shutting down")
+        for t in [*tasks, *app.tasks]:
+            t.cancel()
+        await asyncio.gather(*tasks, *app.tasks, return_exceptions=True)
+        for w in app.watchers.values():
+            await w.shutdown()
+        await matrix.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="emma-call", description="Text and call your Home Assistant assistant from Element X")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="cmd")
+    p_run = sub.add_parser("run", help="run the bot")
+    p_run.add_argument("--config", default=DEFAULT_CONFIG)
+    p_setup = sub.add_parser("setup", help="interactive setup")
+    p_setup.add_argument("--config", default=DEFAULT_CONFIG)
+    # Old style: emma-call --config FILE
+    parser.add_argument("--config", dest="legacy_config")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("nio").setLevel(logging.WARNING)
+
+    if args.cmd == "setup":
+        from .setup_wizard import run_setup
+
+        sys.exit(asyncio.run(run_setup(args.config)))
+    config = getattr(args, "config", None) or args.legacy_config or DEFAULT_CONFIG
+    asyncio.run(run(config))
+
+
+if __name__ == "__main__":
+    main()

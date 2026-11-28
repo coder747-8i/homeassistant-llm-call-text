@@ -1,0 +1,59 @@
+# emma-call config reference. Easiest: run `sudo emma-call setup`, which writes
+# /etc/emma/emma-call.yaml for you. After editing by hand: systemctl restart emma-call
+
+name: Emma
+
+matrix:
+  # Your ESS Matrix server (the address Element X uses), and Emma's account.
+  homeserver: https://matrix.CHANGE_ME
+  user_id: "@emma:CHANGE_ME"
+  # Either Emma's password ...
+  password: "CHANGE_ME"
+  # ... or, if ESS refuses password logins, a token from
+  #   mas-cli manage issue-compatibility-token emma
+  access_token: ""
+  # Rooms to work in (Room settings > Advanced > Internal room ID). Optional:
+  # the bot also uses every room it's already in, and joins rooms that allowed
+  # users invite it to. Rooms must be UNENCRYPTED.
+  rooms:
+    - "!CHANGE_ME:CHANGE_ME"
+  # Only these people can talk to Emma on a call. She can unlock doors!
+  allowed_users:
+    - "@CHANGE_ME:CHANGE_ME"
+
+home_assistant:
+  # Home Assistant over Tailscale (the home server's Tailscale IP).
+  url: http://CHANGE_ME:8123
+  # Profile > Security > Long-lived access tokens > Create token
+  token: "CHANGE_ME"
+  # Emma's AI agent in Home Assistant (Settings > Voice assistants).
+  agent_id: conversation.emma
+  # Plain commands ("turn on the kitchen light") skip the AI and run instantly.
+  local_first: true
+  language: en
+
+whisper:
+  host: 127.0.0.1
+  port: 10300
+  language: en
+
+kokoro:
+  url: http://127.0.0.1:8880/v1
+  voice: bf_isabella
+  speed: 1.0
+
+text:
+  enabled: true
+
+call:
+  enabled: true
+  greeting: "Hi, it's Emma. What can I do for you?"
+  # How long you must pause before Emma answers. Lower = snappier, but she may
+  # cut in when you pause mid-sentence.
+  end_silence_ms: 700
+  # Talking over Emma stops her.
+  barge_in: true
+
+state_dir: /var/lib/emma/emma-call
+vad_model: /opt/emma/models/silero_vad.onnx
+log_level: INFO

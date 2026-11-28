@@ -1,0 +1,15 @@
+# SearXNG settings for Emma. Docs: https://docs.searxng.org/admin/settings/
+use_default_settings: true
+general:
+  instance_name: "Emma search"
+server:
+  secret_key: "__SECRET__"
+  limiter: false
+  image_proxy: false
+search:
+  safe_search: 1
+  autocomplete: ""
+  # json is required: Home Assistant's "Tools for Assist" reads results as JSON
+  formats:
+    - html
+    - json

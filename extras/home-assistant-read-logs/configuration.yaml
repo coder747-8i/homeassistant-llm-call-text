@@ -1,0 +1,5 @@
+# Add to Home Assistant's configuration.yaml (restart needed):
+shell_command:
+  emma_read_logs: >-
+    python3 /config/emma_tools/read_logs.py
+    "{{ source }}" "{{ level }}" "{{ hours }}" {{ search }}

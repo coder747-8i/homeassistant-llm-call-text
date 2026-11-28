@@ -1,0 +1,308 @@
+"""Matrix side: log in as Emma, watch her rooms for calls, publish her call membership."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+from urllib.parse import quote, urlparse
+
+import aiohttp
+import nio
+
+from .config import MatrixConfig
+from .rtc_events import CALL_MEMBER_EVENT_TYPE, CALL_SIGNAL_EVENT_TYPES
+
+log = logging.getLogger(__name__)
+
+_LEGACY_SLOT = "m.call#ROOM"
+
+
+class SyncHandler(Protocol):
+    async def on_call_signal(self, room_id: str, rang: bool) -> None: ...
+    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None: ...
+    async def on_encrypted(self, room_id: str) -> None: ...
+    async def on_new_room(self, room_id: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class SfuGrant:
+    url: str
+    jwt: str
+
+
+class MatrixError(RuntimeError):
+    pass
+
+
+class Matrix:
+    def __init__(self, cfg: MatrixConfig, state_dir: str, http: aiohttp.ClientSession) -> None:
+        self.cfg = cfg
+        self.http = http
+        self.state_file = Path(state_dir) / "session.json"
+        nio_cfg = nio.AsyncClientConfig(store_sync_tokens=False, encryption_enabled=False)
+        self.client = nio.AsyncClient(
+            cfg.homeserver, cfg.user_id, config=nio_cfg, ssl=cfg.verify_ssl
+        )
+        self._well_known_rtc: str | None = None
+        # Configured rooms, resolved to room IDs (config may use #aliases).
+        self.room_ids: set[str] = {r for r in cfg.rooms if r.startswith("!")}
+
+    # ---------- login ----------
+    @property
+    def user_id(self) -> str:
+        return self.client.user_id
+
+    @property
+    def device_id(self) -> str:
+        return self.client.device_id
+
+    async def login(self) -> None:
+        c = self.client
+        if self.cfg.access_token:
+            c.access_token = self.cfg.access_token
+            who = await c.whoami()
+            if isinstance(who, nio.WhoamiError):
+                raise MatrixError(f"access_token rejected: {who.message}")
+            c.user_id, c.device_id = who.user_id, who.device_id
+            if not c.device_id:
+                raise MatrixError("access_token has no device ID; create it with a device")
+            log.info("Matrix: using access token for %s (device %s)", c.user_id, c.device_id)
+            return
+        saved = self._load_session()
+        if saved:
+            c.restore_login(saved["user_id"], saved["device_id"], saved["access_token"])
+            who = await c.whoami()
+            if not isinstance(who, nio.WhoamiError):
+                log.info("Matrix: resumed session for %s (device %s)", c.user_id, c.device_id)
+                return
+            log.warning("Matrix: saved session no longer valid, logging in again")
+        resp = await c.login(self.cfg.password, device_name=self.cfg.device_name)
+        if isinstance(resp, nio.LoginError):
+            raise MatrixError(
+                f"login failed: {resp.message}. On ESS/MAS, password login may be off; "
+                "use access_token from 'mas-cli manage issue-compatibility-token' instead."
+            )
+        self._save_session()
+        log.info("Matrix: logged in as %s (device %s)", c.user_id, c.device_id)
+
+    def _load_session(self) -> dict | None:
+        try:
+            data = json.loads(self.state_file.read_text())
+        except (OSError, ValueError):
+            return None
+        if data.get("user_id") == self.cfg.user_id and data.get("homeserver") == self.cfg.homeserver:
+            return data
+        return None
+
+    def _save_session(self) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "homeserver": self.cfg.homeserver,
+                    "user_id": self.client.user_id,
+                    "device_id": self.client.device_id,
+                    "access_token": self.client.access_token,
+                }
+            )
+        )
+        os.chmod(tmp, 0o600)
+        tmp.replace(self.state_file)
+
+    async def close(self) -> None:
+        await self.client.close()
+
+    # ---------- rooms ----------
+    async def join_rooms(self) -> None:
+        """Join configured rooms, and adopt every room the bot is already in."""
+        for room in self.cfg.rooms:
+            resp = await self.client.join(room)
+            if isinstance(resp, nio.JoinError):
+                log.error("Could not join %s: %s (invite the bot to the room first)", room, resp.message)
+            else:
+                self.room_ids.add(resp.room_id)
+        joined = await self.client.joined_rooms()
+        if not isinstance(joined, nio.JoinedRoomsError):
+            self.room_ids.update(joined.rooms)
+        for room_id in sorted(self.room_ids):
+            log.info("In room %s", room_id)
+
+    def is_allowed(self, user_id: str | None) -> bool:
+        return user_id in self.cfg.allowed_users
+
+    async def room_state(self, room_id: str) -> list[dict]:
+        resp = await self.client.room_get_state(room_id)
+        if isinstance(resp, nio.RoomGetStateError):
+            raise MatrixError(f"could not read room state: {resp.message}")
+        return resp.events
+
+    async def put_state(self, room_id: str, event_type: str, content: dict, state_key: str) -> None:
+        resp = await self.client.room_put_state(room_id, event_type, content, state_key=state_key)
+        if isinstance(resp, nio.RoomPutStateError):
+            hint = ""
+            if resp.status_code == "M_FORBIDDEN":
+                hint = (
+                    " (room permissions don't allow members to join calls; create the room "
+                    "in Element X, or let members send org.matrix.msc3401.call.member events)"
+                )
+            raise MatrixError(f"could not set {event_type}: {resp.message}{hint}")
+
+    async def send_notice(self, room_id: str, text: str) -> None:
+        await self.send_text(room_id, text, notice=True)
+
+    async def send_text(self, room_id: str, text: str, *, notice: bool = False, reply_to: str | None = None) -> None:
+        content: dict = {"msgtype": "m.notice" if notice else "m.text", "body": text}
+        if reply_to:
+            content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to}}
+        try:
+            resp = await self.client.room_send(room_id, "m.room.message", content)
+            if isinstance(resp, nio.RoomSendError):
+                log.warning("could not send message: %s", resp.message)
+        except Exception as err:  # never let a message break anything else
+            log.warning("could not send message: %s", err)
+
+    async def typing(self, room_id: str, on: bool) -> None:
+        try:
+            await self.client.room_typing(room_id, on, timeout=60000)
+        except Exception:
+            pass
+
+    async def mark_read(self, room_id: str, event_id: str) -> None:
+        try:
+            await self.client.room_read_markers(room_id, event_id, event_id)
+        except Exception:
+            pass
+
+    # ---------- sync ----------
+    async def sync_forever(self, handler: "SyncHandler") -> None:
+        """Long-poll the homeserver and hand call activity, texts and invites to handler."""
+        first = True
+        while True:
+            resp = await self.client.sync(timeout=30000, full_state=first)
+            if isinstance(resp, nio.SyncError):
+                log.warning("sync failed: %s", resp.message)
+                await asyncio.sleep(5)
+                continue
+            for room_id, info in resp.rooms.invite.items():
+                inviter = next(
+                    (
+                        getattr(ev, "sender", None)
+                        for ev in info.invite_state
+                        if getattr(ev, "state_key", None) == self.user_id
+                    ),
+                    None,
+                )
+                if self.is_allowed(inviter) or room_id in self.room_ids:
+                    log.info("Accepting invite from %s to %s", inviter, room_id)
+                    joined = await self.client.join(room_id)
+                    if not isinstance(joined, nio.JoinError):
+                        self.room_ids.add(room_id)
+                        await handler.on_new_room(room_id)
+                else:
+                    log.info("Ignoring invite from %s (not in allowed_users)", inviter)
+            for room_id, info in resp.rooms.join.items():
+                if room_id not in self.room_ids:
+                    continue
+                rang, touched = False, first
+                for ev in list(info.state) + list(info.timeline.events):
+                    src = getattr(ev, "source", {}) or {}
+                    etype = src.get("type")
+                    sender = src.get("sender")
+                    if etype == CALL_MEMBER_EVENT_TYPE:
+                        touched = True
+                    elif first or sender == self.user_id:
+                        continue  # don't answer old history or ourselves
+                    elif etype in CALL_SIGNAL_EVENT_TYPES:
+                        touched = True
+                        rang = rang or self.is_allowed(sender)
+                    elif etype == "m.room.message" and self.is_allowed(sender):
+                        content = src.get("content") or {}
+                        if content.get("msgtype") == "m.text" and content.get("body", "").strip():
+                            if "m.new_content" in content:
+                                continue  # an edit of an earlier message
+                            await handler.on_text(room_id, sender, content["body"].strip(), src.get("event_id"))
+                    elif etype == "m.room.encrypted" and self.is_allowed(sender):
+                        await handler.on_encrypted(room_id)
+                if touched:
+                    await handler.on_call_signal(room_id, rang)
+            first = False
+
+    # ---------- LiveKit credentials ----------
+    async def discover_livekit_service(self) -> str | None:
+        if self._well_known_rtc:
+            return self._well_known_rtc
+        server = self.client.user_id.split(":", 1)[1]
+        for base in (f"https://{server}", self.cfg.homeserver.rstrip("/")):
+            try:
+                async with self.http.get(
+                    f"{base}/.well-known/matrix/client", timeout=aiohttp.ClientTimeout(total=10)
+                ) as resp:
+                    if resp.status != 200:
+                        continue
+                    data = await resp.json(content_type=None)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                continue
+            for focus in data.get("org.matrix.msc4143.rtc_foci", []) or []:
+                if isinstance(focus, dict) and focus.get("type") == "livekit" and focus.get("livekit_service_url"):
+                    self._well_known_rtc = focus["livekit_service_url"]
+                    return self._well_known_rtc
+        return None
+
+    async def openid_token(self) -> dict:
+        url = (
+            f"{self.cfg.homeserver.rstrip('/')}/_matrix/client/v3/user/"
+            f"{quote(self.client.user_id, safe='')}/openid/request_token"
+        )
+        async with self.http.post(
+            url, json={}, headers={"Authorization": f"Bearer {self.client.access_token}"}
+        ) as resp:
+            if resp.status != 200:
+                raise MatrixError(f"OpenID token request failed: HTTP {resp.status} {await resp.text()}")
+            return await resp.json()
+
+    async def request_sfu_grant(self, service_url: str, room_id: str) -> SfuGrant:
+        """Trade a Matrix OpenID token for a LiveKit URL + JWT (lk-jwt-service)."""
+        token = await self.openid_token()
+        openid = {
+            "access_token": token["access_token"],
+            "token_type": token.get("token_type", "Bearer"),
+            "matrix_server_name": token["matrix_server_name"],
+            "expires_in": token.get("expires_in", 3600),
+        }
+        base = service_url.rstrip("/")
+        attempts = [
+            (f"{base}/sfu/get", {"room": room_id, "openid_token": openid, "device_id": self.device_id}),
+            (
+                f"{base}/get_token",
+                {
+                    "room_id": room_id,
+                    "slot_id": _LEGACY_SLOT,
+                    "openid_token": openid,
+                    "member": {
+                        "id": f"{self.user_id}:{self.device_id}",
+                        "claimed_user_id": self.user_id,
+                        "claimed_device_id": self.device_id,
+                    },
+                },
+            ),
+        ]
+        last_err = ""
+        for url, body in attempts:
+            async with self.http.post(url, json=body, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                if resp.status == 200:
+                    data = await resp.json(content_type=None)
+                    if data.get("url") and data.get("jwt"):
+                        scheme = urlparse(data["url"]).scheme
+                        if scheme not in ("ws", "wss"):
+                            raise MatrixError(f"odd LiveKit URL from {url}: {data['url']}")
+                        return SfuGrant(url=data["url"], jwt=data["jwt"])
+                last_err = f"{url}: HTTP {resp.status} {(await resp.text())[:200]}"
+                if resp.status not in (404, 405):
+                    break
+        raise MatrixError(f"LiveKit grant failed ({last_err})")

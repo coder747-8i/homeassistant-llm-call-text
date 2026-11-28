@@ -1,0 +1,114 @@
+# emma-call
+
+**Text and call your Home Assistant assistant from Element X.**
+
+emma-call is a Matrix bot that turns your Home Assistant Assist agent (built-in, Ollama, OpenAI, anything)
+into a contact you can **message** and **phone** from Element X or any Element Call client. It
+runs natively on Debian, with no Docker.
+
+- **Text it:** "turn off the kitchen lights", "what's the weather tomorrow?". It shows a typing indicator, replies in the room and remembers the conversation.
+- **Call it:** press call in the room, talk, and it answers out loud. It listens with Whisper, thinks with Home Assistant, speaks with Kokoro, and you can interrupt it.
+- **Fast commands:** plain commands go to Home Assistant's built-in agent first and run instantly; everything else goes to your AI agent.
+- **Locked down:** only Matrix IDs you list can talk to it, and it ignores invites from anyone else.
+- **Easy setup:** `sudo emma-call setup` asks for your server, the bot's login and your Home Assistant token, checks each one, and creates a private room with you.
+
+```
+Element X ──text──▶ Matrix ──▶ emma-call ──▶ Home Assistant (conversation API) ──▶ reply
+Element X ──call──▶ LiveKit ──▶ emma-call: Silero VAD ▶ Whisper ▶ Home Assistant ▶ Kokoro ──▶ voice
+```
+
+## Requirements
+
+| | |
+|---|---|
+| OS | Debian 12/13 or Ubuntu 24.04+ (a Proxmox LXC works; nesting not needed) |
+| Matrix | Any homeserver for texting. **Calls** need Element Call support (MatrixRTC: LiveKit + lk-jwt-service), as in Element Server Suite (ESS), matrix-docker-ansible-deploy, etc. |
+| Home Assistant | URL + long-lived access token |
+| Hardware | 2 GB RAM for text only; ~6 GB and 4+ CPU cores for calls (Whisper + Kokoro run on the CPU) |
+
+## Install
+
+```bash
+git clone https://github.com/coder747-8i/emma-call.git
+cd emma-call
+sudo ./install.sh
+```
+
+The installer sets up emma-call, Whisper (speech to text) and Kokoro (voice), then starts the setup
+questions:
+
+1. Assistant's name (default *Emma*)
+2. Matrix server address
+3. Bot username + password: create the account in Element first (an access token works too, for servers without password login)
+4. Your Matrix ID (and anyone else allowed)
+5. Home Assistant URL + token, and which conversation agent answers
+6. Voice calls on or off
+7. "Create a private room with you now?" Say yes, then accept the invite in Element X.
+
+Then message the bot, or press **call**.
+
+Run `sudo emma-call setup` again any time to change something.
+
+### Extras: a full local voice box
+
+```bash
+sudo ./install.sh all
+```
+
+This also installs Ollama (local AI on your GPU), SearXNG (private web search for the AI), a
+Wyoming voice bridge so Home Assistant's own voice assistant can use the Kokoro voice, and a
+firewall that only allows those ports over Tailscale.
+
+| Service | What | Port |
+|---|---|---|
+| `emma-call` | The bot | outbound only |
+| `emma-whisper` | Speech to text (Wyoming) | 10300 |
+| `emma-kokoro` | Voice engine | 127.0.0.1:8880 |
+| `emma-voice-bridge` | Kokoro for Home Assistant (Wyoming) | 10310 |
+| `emma-searxng` | Web search (JSON) | 8888 |
+| `ollama` | AI | 11434 |
+
+`./check.sh` shows what's running.
+
+## Optional: let it read your logs
+
+[`extras/home-assistant-read-logs`](extras/home-assistant-read-logs) adds a **Read logs** tool to Home Assistant,
+so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, voice or call.
+
+## Notes
+
+- **Rooms must be unencrypted.** The bot can't read encrypted rooms, and it says so if invited to one. Setup creates a suitable room for you. Calls in unencrypted rooms are unencrypted too, so your server sees the audio.
+- **Calls** work with clients that use Element Call: Element X, Element Web/Desktop with Element Call, Cinny. Legacy 1:1 VoIP calls aren't supported.
+- **Security:** anyone in `allowed_users` can do whatever your Home Assistant agent can, including unlocking doors if those are exposed to Assist. Keep the list short.
+- Settings live in `/etc/emma/emma-call.yaml` (see `config/emma-call.yaml.example`), and logs in `journalctl -u emma-call -f`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Bot doesn't reply to texts | `journalctl -u emma-call`; check that you're in `allowed_users` and the room isn't encrypted |
+| Login fails on ESS / MAS | Use an access token: `mas-cli manage issue-compatibility-token <bot>` |
+| Call button missing | Room created outside Element: let members send `org.matrix.msc3401.call.member` (setup's room already does) |
+| Bot joins the call but is silent | `systemctl status emma-kokoro` |
+| Bot can't hear you | `systemctl status emma-whisper` |
+| "can't reach Home Assistant" | URL/token in setup; network path to Home Assistant |
+
+## Development
+
+```bash
+uv venv && uv pip install -e . pytest
+pytest tests/
+python tools/fake_caller.py --help     # end-to-end call test against a dev Matrix + LiveKit stack
+uv build                               # wheel in dist/
+```
+
+## Credits
+
+The Element Call join flow follows [MindRoom](https://github.com/mindroom-ai/mindroom) (Apache-2.0).
+Built on [matrix-nio](https://github.com/matrix-nio/matrix-nio), [LiveKit](https://github.com/livekit/python-sdks),
+[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper),
+[wyoming_openai](https://github.com/roryeckel/wyoming_openai), [Silero VAD](https://github.com/snakers4/silero-vad) and [SearXNG](https://github.com/searxng/searxng).
+
+This project was built with AI assistance.
+
+License: Apache-2.0

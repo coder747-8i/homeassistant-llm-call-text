@@ -1,0 +1,45 @@
+read_logs:
+  alias: Read logs
+  icon: mdi:text-search
+  description: >-
+    Reads the recent logs of Home Assistant, Z-Wave and MQTT and returns a summary of
+    errors and warnings. Use it whenever the user asks about logs, errors, problems,
+    crashes, why something is offline or not working, or what happened recently.
+    Then explain the findings in plain words.
+  mode: parallel
+  fields:
+    source:
+      description: "Which log: homeassistant, zwave, mqtt, or all (default all)"
+      example: all
+      selector:
+        select:
+          options: [all, homeassistant, zwave, mqtt]
+    level:
+      description: "error, warning (errors and warnings, default) or all"
+      example: warning
+      selector:
+        select:
+          options: [warning, error, all]
+    hours:
+      description: "How many hours back to look (default 24)"
+      example: 24
+      selector:
+        number: {min: 1, max: 168}
+    search:
+      description: "Optional word to filter by, like netgear, lock, zwave or a device name"
+      example: lock
+      selector:
+        text: {}
+  sequence:
+    - action: shell_command.emma_read_logs
+      data:
+        source: "{{ source | default('all') | lower | regex_replace('[^a-z]', '') or 'all' }}"
+        level: "{{ level | default('warning') | lower | regex_replace('[^a-z]', '') or 'warning' }}"
+        hours: "{{ hours | default(24) | int(24) }}"
+        search: "{{ search | default('') | string | lower | regex_replace('[^a-z0-9 _.-]', '') | truncate(60, true, '') }}"
+      response_variable: result
+    - variables:
+        logs:
+          summary: "{{ result.stdout if result.stdout else 'Could not read the logs: ' ~ (result.stderr | default('unknown error')) }}"
+    - stop: Logs read
+      response_variable: logs
