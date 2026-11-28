@@ -77,7 +77,7 @@ so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, vo
 
 ## Notes
 
-- **Rooms must be unencrypted.** The bot can't read encrypted rooms, and it says so if invited to one. Setup creates a suitable room for you. Calls in unencrypted rooms are unencrypted too, so your server sees the audio.
+- **Rooms must be unencrypted.** The bot can't read encrypted rooms. Element X encrypts every chat it creates, so if you invite the bot to one (or write to it in one), it opens a new unencrypted chat with you, sends you the invite, and leaves the encrypted room. Only people in `allowed_users` get this invite. Setup can also create the chat for you. Calls in unencrypted rooms are unencrypted too, so your server sees the audio.
 - **Calls** work with clients that use Element Call: Element X, Element Web/Desktop with Element Call, Cinny. Legacy 1:1 VoIP calls aren't supported.
 - **Security:** anyone in `allowed_users` can do whatever your Home Assistant agent can, including unlocking doors if those are exposed to Assist. Keep the list short.
 - Settings live in `/etc/emma/emma-call.yaml` (see `config/emma-call.yaml.example`), and logs in `journalctl -u emma-call -f`.
@@ -89,6 +89,7 @@ so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, vo
 | Bot doesn't reply to texts | `journalctl -u emma-call`; check that you're in `allowed_users` and the room isn't encrypted |
 | Login fails on ESS / MAS | Use an access token: `mas-cli manage issue-compatibility-token <bot>` |
 | Call button missing | Room created outside Element: let members send `org.matrix.msc3401.call.member` (setup's room already does) |
+| Only a video-call button | Element X shows the audio button only in rooms it treats as a direct chat. The video button starts the same call: turn your camera off. |
 | Bot joins the call but is silent | `systemctl status emma-kokoro` |
 | Bot can't hear you | `systemctl status emma-whisper` |
 | "can't reach Home Assistant" | URL/token in setup; network path to Home Assistant |

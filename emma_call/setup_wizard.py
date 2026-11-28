@@ -22,7 +22,7 @@ import aiohttp
 import nio
 import yaml
 
-from .rtc_events import CALL_MEMBER_EVENT_TYPE
+from .matrix import create_private_room
 
 SERVICE_USER = "emma"
 STATE_DIR = "/var/lib/emma/emma-call"
@@ -128,26 +128,10 @@ async def matrix_token_login(base: str, token: str) -> nio.AsyncClient | str:
 
 
 async def create_room(client: nio.AsyncClient, name: str, owner: str) -> str | None:
-    resp = await client.room_create(
-        name=name,
-        topic=f"Text or call {name}, your Home Assistant assistant",
-        invite=[owner],
-        is_direct=True,
-        preset=nio.RoomPreset.trusted_private_chat,
-        # No m.room.encryption: the bot can't read encrypted rooms.
-        # trusted_private_chat gives the invited owner the same power as the bot.
-        power_level_override={
-            "events": {
-                CALL_MEMBER_EVENT_TYPE: 0,
-                "org.matrix.msc3401.call": 0,
-                "m.call.member": 0,
-            },
-        },
-    )
-    if isinstance(resp, nio.RoomCreateError):
-        fail(f"could not create the room: {resp.message}")
-        return None
-    return resp.room_id
+    room_id = await create_private_room(client, name, owner)
+    if room_id is None:
+        fail("could not create the room (see the error above)")
+    return room_id
 
 
 # ---------------------------------------------------------------- Home Assistant

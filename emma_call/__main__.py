@@ -36,6 +36,7 @@ class App:
         self.chats: dict[str, HomeAssistantBrain] = {}
         self.chat_locks: dict[str, asyncio.Lock] = {}
         self.warned_encrypted: set[str] = set()
+        self.private_chats: dict[str, str] = {}  # user -> unencrypted chat made this run
         self.tasks: set[asyncio.Task] = set()
 
     def spawn(self, coro) -> None:
@@ -54,21 +55,50 @@ class App:
             return
         self.spawn(self.watcher(room_id).signal(rang))
 
-    async def on_new_room(self, room_id: str) -> None:
+    async def on_new_room(self, room_id: str, inviter: str) -> None:
+        if await self.matrix.is_encrypted(room_id):
+            await self._move_to_private_chat(room_id, inviter)
+            return
         self.watcher(room_id)
         await self.matrix.send_notice(
             room_id, f"Hi, I'm {self.cfg.name}. Text me here, or press call to talk to me."
         )
 
-    async def on_encrypted(self, room_id: str) -> None:
+    async def on_encrypted(self, room_id: str, sender: str) -> None:
         if room_id in self.warned_encrypted:
             return
         self.warned_encrypted.add(room_id)
+        await self._move_to_private_chat(room_id, sender)
+
+    async def _move_to_private_chat(self, room_id: str, user: str) -> None:
+        """Encrypted rooms can't be read: open an unencrypted chat with the user instead."""
+        if not self.matrix.is_allowed(user):
+            return  # only ever invite people in allowed_users
+        log.info("%s is encrypted: opening an unencrypted chat with %s", room_id, user)
+        new_room = self.private_chats.get(user)
+        if new_room not in self.matrix.room_ids:
+            new_room = await self.matrix.create_private_chat(self.cfg.name, user)
+        if new_room is None:
+            await self.matrix.send_notice(
+                room_id,
+                f"This chat is encrypted, so {self.cfg.name} can't read it, and I couldn't open a new one. "
+                "Run 'emma-call setup' to create a chat I can use.",
+            )
+            return
+        self.private_chats[user] = new_room
+        self.watcher(new_room)
         await self.matrix.send_notice(
             room_id,
-            f"This room is encrypted, so {self.cfg.name} can't read it. "
-            "Make a new room with encryption turned off (or run 'emma-call setup' to create one).",
+            f"This chat is encrypted, so I can't read it. I've sent you an invite to a new chat "
+            f"called \"{self.cfg.name}\": accept it to text or call me there. I'll leave this one.",
         )
+        await self.matrix.send_notice(
+            new_room, f"Hi, I'm {self.cfg.name}. Text me here, or press call to talk to me."
+        )
+        watcher = self.watchers.pop(room_id, None)
+        if watcher is not None:
+            await watcher.shutdown()
+        await self.matrix.leave(room_id)
 
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
         if not self.cfg.text.enabled:

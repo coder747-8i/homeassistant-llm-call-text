@@ -25,8 +25,8 @@ _LEGACY_SLOT = "m.call#ROOM"
 class SyncHandler(Protocol):
     async def on_call_signal(self, room_id: str, rang: bool) -> None: ...
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None: ...
-    async def on_encrypted(self, room_id: str) -> None: ...
-    async def on_new_room(self, room_id: str) -> None: ...
+    async def on_encrypted(self, room_id: str, sender: str) -> None: ...
+    async def on_new_room(self, room_id: str, inviter: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,32 @@ class SfuGrant:
 
 class MatrixError(RuntimeError):
     pass
+
+
+async def create_private_room(client: nio.AsyncClient, name: str, owner: str) -> str | None:
+    """Create an unencrypted direct chat with owner where members can join calls."""
+    resp = await client.room_create(
+        name=name,
+        topic=f"Text or call {name}, your Home Assistant assistant",
+        invite=[owner],
+        is_direct=True,
+        # Room v11: one Element X report shows the audio-call button missing in new v12 DMs.
+        room_version="11",
+        preset=nio.RoomPreset.trusted_private_chat,
+        # No m.room.encryption: the bot can't read encrypted rooms.
+        # trusted_private_chat gives the invited owner the same power as the bot.
+        power_level_override={
+            "events": {
+                CALL_MEMBER_EVENT_TYPE: 0,
+                "org.matrix.msc3401.call": 0,
+                "m.call.member": 0,
+            },
+        },
+    )
+    if isinstance(resp, nio.RoomCreateError):
+        log.error("could not create a room: %s", resp.message)
+        return None
+    return resp.room_id
 
 
 class Matrix:
@@ -133,6 +159,45 @@ class Matrix:
         for room_id in sorted(self.room_ids):
             log.info("In room %s", room_id)
 
+    async def create_private_chat(self, name: str, owner: str) -> str | None:
+        """Make an unencrypted 1:1 chat with owner that allows calls, and invite them."""
+        room_id = await create_private_room(self.client, name, owner)
+        if room_id:
+            self.room_ids.add(room_id)
+            await self.mark_direct(owner, room_id)
+        return room_id
+
+    async def mark_direct(self, user_id: str, room_id: str) -> None:
+        """Record the room as a direct chat with user_id in the bot's m.direct."""
+        url = (f"{self.client.homeserver}/_matrix/client/v3/user/{quote(self.user_id)}"
+               "/account_data/m.direct")
+        headers = {"Authorization": f"Bearer {self.client.access_token}"}
+        try:
+            async with self.http.get(url, headers=headers, ssl=self.cfg.verify_ssl) as r:
+                direct = await r.json() if r.status == 200 else {}
+            rooms = direct.setdefault(user_id, [])
+            if room_id not in rooms:
+                rooms.append(room_id)
+            async with self.http.put(url, headers=headers, json=direct, ssl=self.cfg.verify_ssl) as r:
+                if r.status != 200:
+                    log.warning("could not mark %s as a direct chat: HTTP %s", room_id, r.status)
+        except aiohttp.ClientError as err:
+            log.warning("could not mark %s as a direct chat: %s", room_id, err)
+
+    async def is_encrypted(self, room_id: str) -> bool:
+        try:
+            state = await self.room_state(room_id)
+        except MatrixError:
+            return False
+        return any(ev.get("type") == "m.room.encryption" for ev in state)
+
+    async def leave(self, room_id: str) -> None:
+        self.room_ids.discard(room_id)
+        try:
+            await self.client.room_leave(room_id)
+        except Exception as err:
+            log.warning("could not leave %s: %s", room_id, err)
+
     def is_allowed(self, user_id: str | None) -> bool:
         return user_id in self.cfg.allowed_users
 
@@ -203,7 +268,7 @@ class Matrix:
                     joined = await self.client.join(room_id)
                     if not isinstance(joined, nio.JoinError):
                         self.room_ids.add(room_id)
-                        await handler.on_new_room(room_id)
+                        await handler.on_new_room(room_id, inviter)
                 else:
                     log.info("Ignoring invite from %s (not in allowed_users)", inviter)
             for room_id, info in resp.rooms.join.items():
@@ -228,7 +293,7 @@ class Matrix:
                                 continue  # an edit of an earlier message
                             await handler.on_text(room_id, sender, content["body"].strip(), src.get("event_id"))
                     elif etype == "m.room.encrypted" and self.is_allowed(sender):
-                        await handler.on_encrypted(room_id)
+                        await handler.on_encrypted(room_id, sender)
                 if touched:
                     await handler.on_call_signal(room_id, rang)
             first = False
