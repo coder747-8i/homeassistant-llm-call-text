@@ -39,7 +39,12 @@ want() { local p; for p in "${PARTS[@]}"; do [ "$p" = "$1" ] && return 0; done; 
 # Every part needs the base.
 [[ " ${PARTS[*]} " == *" base "* ]] || PARTS=(base "${PARTS[@]}")
 
-as_emma() { runuser -u emma -- env HOME=$OPT UV_CACHE_DIR=$VAR/.uv-cache UV_PYTHON_INSTALL_DIR=$OPT/python "$@"; }
+# Runs as the emma user. If emma can't read the current folder (e.g. the repo is in /root),
+# run from $OPT instead, so uv and git don't fail looking for config files there.
+as_emma() {
+  ( runuser -u emma -- test -r . -a -x . 2>/dev/null || cd $OPT
+    runuser -u emma -- env HOME=$OPT UV_CACHE_DIR=$VAR/.uv-cache UV_PYTHON_INSTALL_DIR=$OPT/python "$@" )
+}
 new_venv() { [ -x "$1/bin/python" ] || as_emma $UV venv -q --python $PY "$1"; }
 pip_in()   { local venv=$1; shift; as_emma env VIRTUAL_ENV="$venv" $UV pip install -q "$@"; }
 unit()     { install -m 644 "$SRC/systemd/$1" /etc/systemd/system/; }
