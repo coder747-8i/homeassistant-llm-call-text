@@ -76,6 +76,11 @@ firewall that only allows those ports over Tailscale.
 [`extras/home-assistant-read-logs`](extras/home-assistant-read-logs) adds a **Read logs** tool to Home Assistant,
 so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, voice or call.
 
+## Optional: calls on the same network as the call server
+
+If calls fail with `wait_pc_connection timed out` and the bot sits on the same network as LiveKit,
+see [`extras/hairpin-nat`](extras/hairpin-nat).
+
 ## Notes
 
 - **Chats must be unencrypted.** The bot can't read encrypted chats, so it starts its own unencrypted direct chat with you (at setup, and on start-up if it has none). Element X encrypts every chat *you* create, so if you invite the bot to one, it sends you its own direct chat instead and leaves. Only people in `allowed_users` get these invites. Calls in unencrypted chats are unencrypted too, so your server sees the audio.
@@ -93,6 +98,7 @@ so you can ask *"any errors today?"* or *"why is the lock offline?"* by text, vo
 | Call button missing | Chat created outside the bot: let members send `org.matrix.msc3401.call.member` (the bot's own chats already do) |
 | Only a video-call button | Element X shows the audio button only in chats it treats as a direct chat (try `sudo emma-call new-chat`). The video button starts the same call: turn your camera off. |
 | Bot joins the call but is silent | `systemctl status emma-kokoro` |
+| Call times out (`wait_pc_connection`) | Router can't loop back to its public IP: [`extras/hairpin-nat`](extras/hairpin-nat) |
 | Bot can't hear you | `systemctl status emma-whisper` |
 | "can't reach Home Assistant" | URL/token in setup; network path to Home Assistant |
 
