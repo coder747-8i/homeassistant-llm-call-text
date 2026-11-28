@@ -27,6 +27,7 @@ class SyncHandler(Protocol):
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None: ...
     async def on_encrypted(self, room_id: str, sender: str) -> None: ...
     async def on_new_room(self, room_id: str, inviter: str) -> None: ...
+    async def on_stranger(self, room_id: str, inviter: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,13 @@ class Matrix:
             return False
         return any(ev.get("type") == "m.room.encryption" for ev in state)
 
+    async def join(self, room_id: str) -> bool:
+        try:
+            return not isinstance(await self.client.join(room_id), nio.JoinError)
+        except Exception as err:
+            log.warning("could not join %s: %s", room_id, err)
+            return False
+
     async def leave(self, room_id: str) -> None:
         self.room_ids.discard(room_id)
         try:
@@ -269,8 +277,9 @@ class Matrix:
                     if not isinstance(joined, nio.JoinError):
                         self.room_ids.add(room_id)
                         await handler.on_new_room(room_id, inviter)
-                else:
-                    log.info("Ignoring invite from %s (not in allowed_users)", inviter)
+                elif inviter:
+                    log.info("Invite from %s (not in allowed_users)", inviter)
+                    await handler.on_stranger(room_id, inviter)
             for room_id, info in resp.rooms.join.items():
                 if room_id not in self.room_ids:
                     continue

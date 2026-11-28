@@ -9,7 +9,7 @@ runs natively on Debian, with no Docker.
 - **Text it:** "turn off the kitchen lights", "what's the weather tomorrow?". It shows a typing indicator, replies in the room and remembers the conversation.
 - **Call it:** press call in the room, talk, and it answers out loud. It listens with Whisper, thinks with Home Assistant, speaks with Kokoro, and you can interrupt it.
 - **Fast commands:** plain commands go to Home Assistant's built-in agent first and run instantly; everything else goes to your AI agent.
-- **Locked down:** only Matrix IDs you list can talk to it, and it ignores invites from anyone else.
+- **Locked down:** only Matrix IDs you list can talk to it. Anyone else who invites it gets one polite reply ("I'm an AI assistant for Sam, I can't talk to you") and it leaves.
 - **Easy setup:** `sudo emma-call setup` asks for your server, the bot's login and your Home Assistant token, checks each one, and creates a private room with you.
 
 ```

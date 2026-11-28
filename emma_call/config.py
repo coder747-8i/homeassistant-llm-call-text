@@ -81,6 +81,13 @@ class TextConfig:
     enabled: bool = True
     # Shown when Home Assistant can't be reached.
     error_reply: str = "Sorry, I can't reach Home Assistant right now."
+    # Whose assistant this is, for the reply to strangers ("an AI assistant for Sam").
+    owner_name: str = ""
+    # Sent to anyone not in allowed_users who invites the bot to a chat (at most once an hour
+    # each), before it leaves. {name} = assistant's name, {owner} = owner_name. Empty = don't reply.
+    stranger_reply: str = (
+        "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
+    )
 
 
 @dataclass

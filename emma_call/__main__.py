@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import logging
 import signal
+import time
 import sys
 
 import aiohttp
@@ -37,6 +38,7 @@ class App:
         self.chat_locks: dict[str, asyncio.Lock] = {}
         self.warned_encrypted: set[str] = set()
         self.private_chats: dict[str, str] = {}  # user -> unencrypted chat made this run
+        self.stranger_replied: dict[str, float] = {}  # sender -> when we last answered them
         self.tasks: set[asyncio.Task] = set()
 
     def spawn(self, coro) -> None:
@@ -99,6 +101,19 @@ class App:
         if watcher is not None:
             await watcher.shutdown()
         await self.matrix.leave(room_id)
+
+    async def on_stranger(self, room_id: str, inviter: str) -> None:
+        """An invite from someone not in allowed_users: reply politely (once an hour each), then leave."""
+        template = self.cfg.text.stranger_reply
+        now = time.monotonic()
+        if template and now - self.stranger_replied.get(inviter, -3600.0) >= 3600 and await self.matrix.join(room_id):
+            self.stranger_replied[inviter] = now
+            owner = self.cfg.text.owner_name or "my owner"
+            await self.matrix.send_notice(
+                room_id, template.replace("{name}", self.cfg.name).replace("{owner}", owner)
+            )
+            log.info("told %s (not allowed) that %s is private", inviter, self.cfg.name)
+        await self.matrix.leave(room_id)  # leaves, or declines the invite
 
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
         if not self.cfg.text.enabled:

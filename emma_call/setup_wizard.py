@@ -296,6 +296,12 @@ async def run_setup(config_path: str) -> int:
             if extra not in allowed and yes(f"Keep {extra} from the old config?", True):
                 allowed.append(extra)
 
+        text_cfg = dict(old.get("text") or {"enabled": True})
+        text_cfg["owner_name"] = ask(
+            f"Your first name (strangers who message {name} are told \"I'm an AI assistant for <name>\"; Enter = 'my owner')",
+            text_cfg.get("owner_name", ""),
+        )
+
         # --- Home Assistant
         print(f"\n{B}4. Home Assistant{X}")
         while True:
@@ -378,7 +384,7 @@ async def run_setup(config_path: str) -> int:
         "kokoro": kokoro,
         "call": {**{k: v for k, v in oc.items() if k not in ("enabled", "greeting")},
                  "enabled": calls, "greeting": greeting},
-        "text": old.get("text", {"enabled": True}),
+        "text": text_cfg,
         "state_dir": state_dir,
         "vad_model": old.get("vad_model", "/opt/emma/models/silero_vad.onnx"),
         "log_level": old.get("log_level", "INFO"),

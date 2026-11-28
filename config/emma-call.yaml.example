@@ -44,6 +44,9 @@ kokoro:
 
 text:
   enabled: true
+  # Anyone not in allowed_users who invites the bot gets this reply, then it leaves.
+  owner_name: Sam
+  stranger_reply: "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
 
 call:
   enabled: true
