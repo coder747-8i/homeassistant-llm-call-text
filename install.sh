@@ -184,7 +184,7 @@ if want call; then
     start emma-call.service
   elif [ -t 0 ]; then
     say "Setup: a few questions and you're done"
-    emma-call setup || warn "Setup didn't finish; run it again with: sudo emma-call setup"
+    $OPT/emma-call/bin/emma-call setup || warn "Setup didn't finish; run it again with: sudo emma-call setup"
   else
     warn "Now run:  sudo emma-call setup"
   fi
@@ -195,4 +195,4 @@ echo "Done."
 echo "  Change settings:   sudo emma-call setup"
 echo "  Health check:      $SRC/check.sh"
 echo "  Logs:              journalctl -u emma-call -f"
-if want ollama; then echo "  Pull an AI model:  ollama pull qwen3:8b"; fi
+if want ollama; then echo "  Pull an AI model:  ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q6_K"; fi
