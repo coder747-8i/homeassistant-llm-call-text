@@ -58,7 +58,8 @@ if want base; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q --no-install-recommends \
-    ca-certificates curl git espeak-ng espeak-ng-data libsndfile1 libjemalloc2 nftables openssl
+    ca-certificates curl git espeak-ng espeak-ng-data libsndfile1 libjemalloc2 nftables openssl \
+    build-essential cmake zstd
   if [ ! -x $UV ]; then
     say "uv (Python manager)"
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin INSTALLER_NO_MODIFY_PATH=1 sh
