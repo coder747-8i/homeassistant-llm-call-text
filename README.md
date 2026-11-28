@@ -29,8 +29,8 @@ Element X ──call──▶ LiveKit ──▶ emma-call: Silero VAD ▶ Whispe
 ## Install
 
 ```bash
-git clone https://github.com/coder747-8i/emma-call.git
-cd emma-call
+git clone https://github.com/coder747-8i/homeassistant-llm-call-text.git
+cd homeassistant-llm-call-text
 sudo ./install.sh
 ```
 
