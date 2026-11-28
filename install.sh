@@ -135,6 +135,7 @@ if want call; then
   rsync_src() { tar -C "$SRC" --exclude=.git --exclude=local --exclude='__pycache__' -cf - . | tar -C $OPT/emma-call-src -xf -; }
   rsync_src; chown -R emma:emma $OPT/emma-call-src
   new_venv $OPT/emma-call
+  chown -R emma:emma $OPT/emma-call  # 'emma-call setup' runs as root and can leave root-owned caches
   pip_in $OPT/emma-call --upgrade --reinstall-package emma-call $OPT/emma-call-src
   if [ ! -s $OPT/models/silero_vad.onnx ]; then
     as_emma curl -fsSL -o $OPT/models/silero_vad.onnx \
