@@ -2,6 +2,7 @@
 
   emma-call setup                 interactive setup (writes the config)
   emma-call run [--config FILE]   run the bot (what the systemd service does)
+  emma-call new-chat              set the bot's display name and open a new direct chat with you
 """
 
 from __future__ import annotations
@@ -9,7 +10,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import signal
+import subprocess
 import time
 import sys
 
@@ -188,6 +191,33 @@ async def run(config_path: str) -> None:
         await matrix.close()
 
 
+async def new_chat(config_path: str) -> int:
+    """Set the display name and open a fresh unencrypted direct chat with the first allowed user."""
+    cfg = load_config(config_path)
+    owner = cfg.matrix.allowed_users[0]
+    async with aiohttp.ClientSession() as http:
+        matrix = Matrix(cfg.matrix, cfg.state_dir, http)
+        await matrix.login()
+        try:
+            await matrix.client.set_displayname(cfg.name)
+            print(f"Display name set to {cfg.name}")
+            room_id = await matrix.create_private_chat(cfg.name, owner)
+            if room_id is None:
+                print("Could not create the chat (see the error above)")
+                return 1
+            await matrix.send_notice(room_id, f"Hi, I'm {cfg.name}. Text me here, or press call to talk to me.")
+            print(f"Invited {owner} to a new direct chat ({room_id}): accept it in Element X")
+        finally:
+            await matrix.close()
+    # The running bot only picks up rooms it joined at start-up.
+    if os.geteuid() == 0 and subprocess.run(["systemctl", "is-active", "-q", "emma-call"]).returncode == 0:
+        subprocess.run(["systemctl", "restart", "emma-call"])
+        print("Restarted emma-call so it answers in the new chat")
+    else:
+        print("Restart the bot so it answers there: sudo systemctl restart emma-call")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="emma-call", description="Text and call your Home Assistant assistant from Element X")
     parser.add_argument("--version", action="version", version=__version__)
@@ -196,6 +226,8 @@ def main() -> None:
     p_run.add_argument("--config", default=DEFAULT_CONFIG)
     p_setup = sub.add_parser("setup", help="interactive setup")
     p_setup.add_argument("--config", default=DEFAULT_CONFIG)
+    p_chat = sub.add_parser("new-chat", help="set the display name and open a new direct chat with you")
+    p_chat.add_argument("--config", default=DEFAULT_CONFIG)
     # Old style: emma-call --config FILE
     parser.add_argument("--config", dest="legacy_config")
     args = parser.parse_args()
@@ -207,6 +239,8 @@ def main() -> None:
         from .setup_wizard import run_setup
 
         sys.exit(asyncio.run(run_setup(args.config)))
+    if args.cmd == "new-chat":
+        sys.exit(asyncio.run(new_chat(args.config)))
     config = getattr(args, "config", None) or args.legacy_config or DEFAULT_CONFIG
     asyncio.run(run(config))
 

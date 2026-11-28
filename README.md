@@ -48,6 +48,7 @@ questions:
 Then message the bot, or press **call**.
 
 Run `sudo emma-call setup` again any time to change something.
+`sudo emma-call new-chat` sets the bot's display name and opens a fresh direct chat with you.
 
 ### Extras: a full local voice box
 
