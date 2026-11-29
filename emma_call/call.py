@@ -82,6 +82,8 @@ class CallSession:
         room.on("track_unsubscribed", self._on_track_unsubscribed)
         room.on("participant_disconnected", self._on_participant_disconnected)
         room.on("disconnected", lambda *_: self._end("disconnected from LiveKit"))
+        room.on("local_track_subscribed", lambda pub: log.info(
+            "the caller is now receiving %s's voice (%s)", self.cfg.name, pub.sid))
         await room.connect(grant.url, grant.jwt, rtc.RoomOptions(auto_subscribe=True))
         log.info("connected to LiveKit as %s", room.local_participant.identity)
 
@@ -115,6 +117,7 @@ class CallSession:
     async def _greet(self) -> None:
         await asyncio.sleep(0.6)  # let the caller's side subscribe to her voice
         if self.pipeline:
+            log.info("greeting: %s", self.cfg.call.greeting)
             self.pipeline.say(self.cfg.call.greeting)
 
     # ---------- LiveKit events ----------
