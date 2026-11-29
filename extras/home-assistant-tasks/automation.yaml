@@ -1,0 +1,36 @@
+- id: emma_morning_tasks
+  alias: 'Emma: morning tasks message'
+  description: Every morning, if any tasks on the Tasks list are due today (or overdue), Emma sends a message in
+    her Matrix chat.
+  triggers:
+  - trigger: time
+    at: 07:00:00
+  actions:
+  - action: todo.get_items
+    target:
+      entity_id: todo.tasks
+    data:
+      status: needs_action
+    response_variable: resp
+  - variables:
+      due_today: '{% set today = now().date() | string %}{% set ns = namespace(t=[], o=[]) %}{% for i in resp[''todo.tasks''][''items'']
+        if i.due is defined and i.due %}{% set d = i.due | string %}{% if d[:10] == today %}{% set ns.t = ns.t +
+        [i.summary ~ (('' at '' ~ (as_datetime(d) | as_local).strftime(''%-I:%M %p'')) if d | length > 10 else '''')]
+        %}{% elif d[:10] < today %}{% set ns.o = ns.o + [i.summary] %}{% endif %}{% endfor %}{{ ns.t }}'
+      overdue: '{% set today = now().date() | string %}{% set ns = namespace(t=[], o=[]) %}{% for i in resp[''todo.tasks''][''items'']
+        if i.due is defined and i.due %}{% set d = i.due | string %}{% if d[:10] == today %}{% set ns.t = ns.t +
+        [i.summary ~ (('' at '' ~ (as_datetime(d) | as_local).strftime(''%-I:%M %p'')) if d | length > 10 else '''')]
+        %}{% elif d[:10] < today %}{% set ns.o = ns.o + [i.summary] %}{% endif %}{% endfor %}{{ ns.o }}'
+  - condition: template
+    value_template: '{{ (due_today | length + overdue | length) > 0 }}'
+  - variables:
+      message: 'Good morning! {% if due_today | length %}{% if due_today | length == 1 %}You have one task today:
+        {% else %}You have {{ due_today | length }} tasks today: {% endif %}{% set l = due_today %}{{ l[:-1] | join('',
+        '') ~ '' and '' ~ l[-1] if l | length > 1 else l | join('''') }}.{% endif %}{% if overdue | length %} Still
+        to do from before: {% set l = overdue %}{{ l[:-1] | join('', '') ~ '' and '' ~ l[-1] if l | length > 1 else
+        l | join('''') }}.{% endif %}'
+  - event: emma_call_message
+    event_data:
+      message: '{{ message }}'
+  mode: single
+

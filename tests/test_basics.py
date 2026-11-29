@@ -115,3 +115,10 @@ def test_pipeline_turn_taking_with_fakes():
     asyncio.run(run())
     assert len(heard) == 1 and heard[0] > len(speech)  # one request incl. pre-roll
     assert asked == ["what time is it"] and spoken == ["It is noon."]
+
+
+def test_websocket_url():
+    from emma_call.ha_messages import websocket_url
+
+    assert websocket_url("https://ha.example.org/") == "wss://ha.example.org/api/websocket"
+    assert websocket_url("http://10.0.0.2:8123") == "ws://10.0.0.2:8123/api/websocket"

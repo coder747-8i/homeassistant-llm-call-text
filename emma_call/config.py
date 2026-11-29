@@ -36,6 +36,9 @@ class HomeAssistantConfig:
     local_first: bool = True
     language: str = "en"
     timeout_s: float = 60.0
+    # Home Assistant automations can message you through the bot by firing this event
+    # (event_data: message, optional to). Empty = don't listen. Needs an admin token.
+    message_event: str = "emma_call_message"
 
 
 @dataclass

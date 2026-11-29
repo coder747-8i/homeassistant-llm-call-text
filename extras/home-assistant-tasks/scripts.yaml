@@ -1,0 +1,172 @@
+add_calendar_event:
+  alias: Add calendar event
+  icon: mdi:calendar-plus
+  description: Adds an event to the user's calendar. Use it whenever the user asks to add, schedule, book or put
+    something on the calendar, or to remember an appointment on a date. Work out the exact date from today's date
+    first.
+  mode: parallel
+  fields:
+    title:
+      description: Short name of the event, e.g. Dentist
+      required: true
+      example: Dentist
+      selector:
+        text: {}
+    start:
+      description: Start as YYYY-MM-DD HH:MM in 24-hour time, e.g. 2026-12-03 14:30. For an all-day event give only
+        the date YYYY-MM-DD.
+      required: true
+      example: 2026-12-03 14:30
+      selector:
+        text: {}
+    end:
+      description: Optional end in the same format. Leave out for one hour (or one day for all-day events).
+      required: false
+      example: 2026-12-03 15:30
+      selector:
+        text: {}
+    location:
+      description: Optional place
+      required: false
+      selector:
+        text: {}
+    notes:
+      description: Optional extra details
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      s: '{{ start | trim }}'
+      e: '{{ (end | default('''')) | trim }}'
+      all_day: '{{ (start | trim | length) <= 10 }}'
+  - if:
+    - condition: template
+      value_template: '{{ all_day }}'
+    then:
+    - action: calendar.create_event
+      target:
+        entity_id: calendar.calendar
+      data:
+        summary: '{{ title }}'
+        start_date: '{{ s }}'
+        end_date: '{{ ((e if e else s) | as_datetime + timedelta(days=1)).date() }}'
+        location: '{{ location | default('''') }}'
+        description: '{{ notes | default('''') }}'
+    else:
+    - action: calendar.create_event
+      target:
+        entity_id: calendar.calendar
+      data:
+        summary: '{{ title }}'
+        start_date_time: '{{ s }}'
+        end_date_time: '{{ e if e else (s | as_datetime + timedelta(hours=1)).strftime(''%Y-%m-%d %H:%M'') }}'
+        location: '{{ location | default('''') }}'
+        description: '{{ notes | default('''') }}'
+  - variables:
+      result:
+        added: '{{ title }}'
+        start: '{{ s }}'
+  - stop: done
+    response_variable: result
+add_task:
+  alias: Add task
+  icon: mdi:checkbox-marked-circle-plus-outline
+  description: Adds a task to the Tasks list, with an optional due date or time. Use it for any task, chore, job
+    or to-do, especially when the user says when it is due (today, tomorrow, by Friday, on the 12th). Work out the
+    exact date from today's date first. To change the due date of a task that is already on the list, call it with
+    the same task name.
+  mode: parallel
+  fields:
+    task:
+      description: What needs doing, e.g. Change the air filter
+      required: true
+      selector:
+        text: {}
+    due:
+      description: Optional due date as YYYY-MM-DD, or YYYY-MM-DD HH:MM in 24-hour time if a time was given. Leave
+        out if no date was mentioned.
+      required: false
+      example: '2026-12-04'
+      selector:
+        text: {}
+    notes:
+      description: Optional extra details
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      d: '{{ (due | default('''')) | trim }}'
+      n: '{{ notes | default('''') }}'
+  - action: todo.get_items
+    target:
+      entity_id: todo.tasks
+    data:
+      status: needs_action
+    response_variable: cur
+  - variables:
+      match: '{% set want = task | trim | lower %}{% for i in cur[''todo.tasks''][''items''] if (i.summary | trim
+        | lower) == want %}{% if loop.first %}{{ i.summary }}{% endif %}{% endfor %}'
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: '{{ match != '''' and d|length > 10 }}'
+      sequence:
+      - action: todo.update_item
+        target:
+          entity_id: todo.tasks
+        data:
+          item: '{{ match }}'
+          due_datetime: '{{ d }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ match != '''' and d|length > 0 }}'
+      sequence:
+      - action: todo.update_item
+        target:
+          entity_id: todo.tasks
+        data:
+          item: '{{ match }}'
+          due_date: '{{ d }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ match != '''' }}'
+      sequence: []
+    - conditions:
+      - condition: template
+        value_template: '{{ d|length > 10 }}'
+      sequence:
+      - action: todo.add_item
+        target:
+          entity_id: todo.tasks
+        data:
+          item: '{{ task | trim }}'
+          due_datetime: '{{ d }}'
+          description: '{{ n }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ d|length > 0 }}'
+      sequence:
+      - action: todo.add_item
+        target:
+          entity_id: todo.tasks
+        data:
+          item: '{{ task | trim }}'
+          due_date: '{{ d }}'
+          description: '{{ n }}'
+    default:
+    - action: todo.add_item
+      target:
+        entity_id: todo.tasks
+      data:
+        item: '{{ task | trim }}'
+        description: '{{ n }}'
+  - variables:
+      result:
+        task: '{{ match if match else task | trim }}'
+        due: '{{ d if d else ''none'' }}'
+        updated_existing: '{{ match != '''' }}'
+  - stop: done
+    response_variable: result
+

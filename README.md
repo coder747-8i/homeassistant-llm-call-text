@@ -9,6 +9,7 @@ runs natively on Debian, with no Docker.
 - **Text it:** "turn off the kitchen lights", "what's the weather tomorrow?". It shows a typing indicator, replies in your chat and remembers the conversation.
 - **Call it:** press call in the chat, talk, and it answers out loud. It listens with Whisper, thinks with Home Assistant, speaks with Kokoro, and you can interrupt it.
 - **Fast commands:** plain commands go to Home Assistant's built-in agent first and run instantly; everything else goes to your AI agent.
+- **Messages from Home Assistant:** automations can send you a chat message from the bot ("You have 2 tasks today…").
 - **Locked down:** only Matrix IDs you list can talk to it. Anyone else who invites it gets one polite reply ("I'm an AI assistant for Sam, I can't talk to you") and it leaves.
 - **Easy setup:** `sudo emma-call setup` asks for your server, the bot's login and your Home Assistant token, checks each one, and the bot reaches out to you with a direct chat.
 
@@ -70,6 +71,25 @@ firewall that only allows those ports over Tailscale.
 | `ollama` | AI | 11434 |
 
 `./check.sh` shows what's running.
+
+## Messages from Home Assistant
+
+Any automation or script can send you a chat message from the bot by firing an event:
+
+```yaml
+- event: emma_call_message
+  event_data:
+    message: "The garage door has been open for 30 minutes."
+    # title: "Garage"           optional first line
+    # to: "@you:example.org"    optional; must be in allowed_users (default: the first one)
+```
+
+The bot listens over its own websocket to Home Assistant (outbound, nothing to open), reconnects by
+itself, and posts in your direct chat, so Element X notifies you. The token must belong to a
+Home Assistant administrator. Change the event name with `home_assistant.message_event`, or set it to `""` to turn this off.
+
+[`extras/home-assistant-tasks`](extras/home-assistant-tasks) has a ready-made example: a calendar
+tool, a task tool with due dates, and a morning message when tasks are due.
 
 ## Optional: let it read your logs
 

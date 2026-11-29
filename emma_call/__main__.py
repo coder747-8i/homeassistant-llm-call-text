@@ -21,6 +21,7 @@ import aiohttp
 from . import __version__
 from .call import RoomWatcher
 from .config import Config, load_config
+from .ha_messages import HomeAssistantMessages
 from .matrix import Matrix
 from .services import HomeAssistantBrain
 
@@ -118,6 +119,28 @@ class App:
             log.info("told %s (not allowed) that %s is private", inviter, self.cfg.name)
         await self.matrix.leave(room_id)  # leaves, or declines the invite
 
+    async def on_ha_message(self, data: dict) -> None:
+        """A Home Assistant automation fired the message event: post it in the user's chat."""
+        text = str(data.get("message") or "").strip()
+        if not text:
+            return
+        title = str(data.get("title") or "").strip()
+        if title:
+            text = f"{title}\n{text}"
+        to = data.get("to") or self.cfg.matrix.allowed_users[0]
+        for user in [to] if isinstance(to, str) else list(to):
+            if not self.matrix.is_allowed(user):
+                log.warning("Home Assistant message for %s ignored: not in allowed_users", user)
+                continue
+            room_id = await self.matrix.direct_chat_with(user)
+            if room_id is None:
+                room_id = await self.matrix.create_private_chat(self.cfg.name, user)
+                if room_id is None:
+                    continue
+                self.watcher(room_id)
+            log.info("message from Home Assistant to %s: %s", user, text)
+            await self.matrix.send_text(room_id, text)
+
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
         if not self.cfg.text.enabled:
             return
@@ -181,6 +204,9 @@ async def run(config_path: str) -> None:
             loop.add_signal_handler(sig, stop.set)
 
         tasks = [asyncio.create_task(matrix.sync_forever(app)), asyncio.create_task(periodic())]
+        if cfg.home_assistant.message_event:
+            ha_messages = HomeAssistantMessages(cfg.home_assistant, http, app.on_ha_message)
+            tasks.append(asyncio.create_task(ha_messages.run()))
         log.info("ready: text or call %s from Element X", cfg.name)
         stop_task = asyncio.create_task(stop.wait())
         done, _ = await asyncio.wait([stop_task, *tasks], return_when=asyncio.FIRST_COMPLETED)

@@ -187,6 +187,28 @@ class Matrix:
             await self.mark_direct(owner, room_id)
         return room_id
 
+    async def direct_chat_with(self, user_id: str) -> str | None:
+        """The bot's newest direct chat with user_id that it is still in, if any."""
+        url = (f"{self.client.homeserver}/_matrix/client/v3/user/"
+               f"{quote(self.client.user_id)}/account_data/m.direct")
+        try:
+            async with self.http.get(url, headers={"Authorization": f"Bearer {self.client.access_token}"},
+                                     ssl=self.cfg.verify_ssl) as r:
+                direct = await r.json() if r.status == 200 else {}
+        except aiohttp.ClientError:
+            direct = {}
+        for room_id in reversed(direct.get(user_id, [])):
+            if room_id in self.room_ids:
+                return room_id
+        for room_id in sorted(self.room_ids):  # older chats that aren't marked direct
+            try:
+                members = await self.client.joined_members(room_id)
+            except Exception:
+                continue
+            if user_id in {mem.user_id for mem in getattr(members, "members", [])}:
+                return room_id
+        return None
+
     async def mark_direct(self, user_id: str, room_id: str) -> None:
         await mark_direct(self.http, self.client, user_id, room_id, self.cfg.verify_ssl)
 

@@ -31,6 +31,9 @@ home_assistant:
   # Plain commands ("turn on the kitchen light") skip the AI and run instantly.
   local_first: true
   language: en
+  # Automations can message you through the bot by firing this event (needs an admin's token).
+  # See "Messages from Home Assistant" in the README. Empty = off.
+  message_event: emma_call_message
 
 whisper:
   host: 127.0.0.1
