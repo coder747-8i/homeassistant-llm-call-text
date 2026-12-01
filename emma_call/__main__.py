@@ -16,11 +16,13 @@ import signal
 import subprocess
 import time
 import sys
+from datetime import date
 
 import aiohttp
 
 from . import __version__
 from .call import RoomWatcher
+from .clock import set_home_timezone, with_greeting
 from .config import Config, load_config
 from .ha_messages import HomeAssistantMessages
 from .matrix import Matrix
@@ -46,9 +48,26 @@ class App:
         self.stranger_replied: dict[str, float] = {}  # sender -> when we last answered them
         self.tasks: set[asyncio.Task] = set()
         self.questions: dict[str, str] = {}  # event ID of a relayed question -> its reply_id
+        self.greeted: dict[str, date] = {}  # sender -> the day they were last greeted
 
     def _memory_url(self) -> str:
         return self.cfg.memory.url if self.cfg.memory.enabled else ""
+
+    async def _first_today(self, sender: str) -> bool:
+        """Is this the first time today that sender has talked to her (text or call)?"""
+        today = date.today()
+        if self.greeted.get(sender) == today:
+            return False
+        self.greeted[sender] = today
+        url = self._memory_url()
+        if url and sender == self.cfg.matrix.allowed_users[0]:
+            try:  # the memory service also knows about calls and earlier runs of the bot
+                async with self.http.get(f"{url.rstrip('/')}/context", timeout=aiohttp.ClientTimeout(total=3)) as r:
+                    if r.status == 200 and (await r.json()).get("talked_today"):
+                        return False
+            except (aiohttp.ClientError, TimeoutError, ValueError):
+                pass
+        return True
 
     def spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -197,6 +216,7 @@ class App:
                 await self.matrix.mark_read(room_id, event_id)
             await self.matrix.typing(room_id, True)
             log.info("text from %s: %s", sender, body)
+            greet = self.cfg.text.greet_first_message and await self._first_today(sender)
             try:
                 reply = await brain.ask(body)
             except Exception as err:
@@ -204,6 +224,9 @@ class App:
                 reply = self.cfg.text.error_reply
             finally:
                 await self.matrix.typing(room_id, False)
+            if greet and reply != self.cfg.text.error_reply:
+                owner = self.cfg.text.owner_name if sender == self.cfg.matrix.allowed_users[0] else ""
+                reply = with_greeting(reply, owner)
             log.info("%s: %s", self.cfg.name, reply)
             await self.matrix.send_text(room_id, reply or "(no answer)")
 
@@ -217,6 +240,7 @@ async def run(config_path: str) -> None:
     log.info("emma-call %s starting as %s", __version__, cfg.name)
 
     async with aiohttp.ClientSession() as http:
+        await set_home_timezone(cfg.timezone, cfg.home_assistant.url, cfg.home_assistant.token, http)
         matrix = Matrix(cfg.matrix, cfg.state_dir, http)
         await matrix.login()
         await matrix.join_rooms()

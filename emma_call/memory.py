@@ -28,6 +28,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from .clock import set_home_timezone
 from .config import Config, MemoryConfig
 
 log = logging.getLogger("emma_call.memory")
@@ -227,6 +228,25 @@ class MemoryStore:
             "memory": clip("\n".join(f"- {b}" for b in self.bullets("MEMORY.md")), self.cfg.memory_chars),
             "context": self.read("CONTEXT.md").strip(),
             "days_together": self.days_together(),
+            **self.last_talk(),
+        }
+
+    def last_talk(self) -> dict:
+        """When the owner last talked to her (not counting messages she sent on her own)."""
+        today = date.today()
+        last = ""
+        for day in (today, today - timedelta(days=1)):
+            said = [e["ts"] for e in self.log_lines(day) if e.get("who") == "user" and e.get("channel") != "notice"]
+            if said:
+                last = said[-1]
+                break
+        if not last:
+            return {"talked_today": False, "last_talk": "", "hours_since_talk": None}
+        when = datetime.fromisoformat(last)
+        return {
+            "talked_today": when.date() == today,
+            "last_talk": when.strftime("%-I:%M %p") if when.date() == today else when.strftime("yesterday %-I:%M %p"),
+            "hours_since_talk": round((datetime.now() - when).total_seconds() / 3600, 1),
         }
 
     def days_together(self) -> int:
@@ -434,7 +454,7 @@ async def reflect_day(store: MemoryStore, thinker: Thinker, day: date, home: str
     )
     user = (
         f"Known facts about {owner}:\n" + ("\n".join(f"- {b}" for b in store.bullets("USER.md")) or "(none)")
-        + f"\n\nExisting notes:\n" + ("\n".join(f"- {b}" for b in store.bullets("MEMORY.md")) or "(none)")
+        + "\n\nExisting notes:\n" + ("\n".join(f"- {b}" for b in store.bullets("MEMORY.md")) or "(none)")
         + f"\n\nConversations:\n{talk or '(none that day)'}"
         + (f"\n\n{home}" if home else "")
     )
@@ -591,8 +611,9 @@ async def serve(cfg: Config) -> None:
     store = MemoryStore(mc, cfg.name, cfg.text.owner_name)
     store.seed()
     async with aiohttp.ClientSession() as http:
-        thinker = Thinker(mc, http)
         ha = cfg.home_assistant
+        await set_home_timezone(cfg.timezone, ha.url, ha.token, http)
+        thinker = Thinker(mc, http)
         reader = HomeReader(ha.url, ha.token, http) if mc.read_home and ha.url and ha.token else None
         app = make_app(store, thinker, reader)
         runner = web.AppRunner(app, access_log=None)

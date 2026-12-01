@@ -130,6 +130,25 @@ def test_fill_greeting():
     assert fill_greeting("Hello, {owner}.", "Emma", "Sam") == "Hello, Sam."
     assert fill_greeting("Hello, {owner}.", "Emma", "") == "Hello."
     assert fill_greeting("Hi, it's {name}.", "Emma", "Sam") == "Hi, it's Emma."
+    from datetime import datetime
+
+    morning, afternoon, evening, late = (datetime(2026, 1, 1, h) for h in (7, 13, 19, 1))
+    assert fill_greeting("{greeting}, {owner}.", "Emma", "Sam", morning) == "Good morning, Sam."
+    assert fill_greeting("{greeting}, {owner}.", "Emma", "Sam", afternoon) == "Good afternoon, Sam."
+    assert fill_greeting("{greeting}, {owner}.", "Emma", "", evening) == "Good evening."
+    assert fill_greeting("{greeting}, {owner}.", "Emma", "Sam", late) == "Good evening, Sam."
+
+
+def test_with_greeting():
+    from datetime import datetime
+
+    from emma_call.clock import with_greeting
+
+    at7 = datetime(2026, 1, 1, 7)
+    assert with_greeting("The lamp is on.", "Sam", at7) == "Good morning, Sam. The lamp is on."
+    assert with_greeting("Good morning! The lamp is on.", "Sam", at7) == "Good morning! The lamp is on."
+    assert with_greeting("Hey Sam, done.", "Sam", at7) == "Hey Sam, done."
+    assert with_greeting("Highs of 70 today.", "", at7) == "Good morning. Highs of 70 today."
 
 
 def test_memory_store(tmp_path):
@@ -144,6 +163,7 @@ def test_memory_store(tmp_path):
     store.append_log("user", "Turn off the lamp", "text")
     store.append_log("assistant", "Done.", "text")
     ctx = store.context()
+    assert ctx["talked_today"] is True and ctx["hours_since_talk"] == 0.0
     assert "Cessna" in ctx["user"] and "Turn off the lamp" in ctx["context"]
     assert store.search("lamp")[0]["text"].startswith("Sam:")
     assert store.remove_bullets("USER.md", ["cessna 120"]) == ["Flies a 1946 Cessna 120"]

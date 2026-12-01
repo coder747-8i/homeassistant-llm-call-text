@@ -45,7 +45,7 @@ rest:
       - name: Emma memory
         unique_id: emma_memory
         value_template: "{{ value_json.updated }}"
-        json_attributes: [soul, user, memory, context, days_together]
+        json_attributes: [soul, user, memory, context, days_together, talked_today, last_talk, hours_since_talk]
 
 # --- Answering questions from Claude Code (copy relay_write.py to /config/emma_tools/) ---
 shell_command:

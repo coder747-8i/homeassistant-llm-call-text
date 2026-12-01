@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,9 @@ class HomeAssistantConfig:
     # Home Assistant automations can message you through the bot by firing this event
     # (event_data: message, optional to). Empty = don't listen. Needs an admin token.
     message_event: str = "emma_call_message"
+    # The sensor that carries Emma's memory into her instructions. The bot refreshes it after each
+    # exchange so she knows right away that you've already talked today. Empty = don't refresh.
+    memory_sensor: str = "sensor.emma_memory"
 
 
 @dataclass
@@ -60,8 +64,9 @@ class KokoroConfig:
 class CallConfig:
     # Answer Element Call voice calls.
     enabled: bool = True
-    # Said when the bot answers a call. {owner} = text.owner_name, {name} = the assistant's name.
-    greeting: str = "Hello, {owner}."
+    # Said when the bot answers a call. {greeting} = "Good morning" / "Good afternoon" /
+    # "Good evening" for the time of the call, {owner} = text.owner_name, {name} = the assistant's name.
+    greeting: str = "{greeting}, {owner}."
     goodbye_on_error: str = "Sorry, I can't reach Home Assistant right now."
     # Silero VAD: speech probability needed to count a 32 ms chunk as speech.
     vad_threshold: float = 0.5
@@ -87,10 +92,13 @@ class TextConfig:
     error_reply: str = "Sorry, I can't reach Home Assistant right now."
     # Whose assistant this is, for the reply to strangers ("an AI assistant for Sam").
     owner_name: str = ""
-    # Sent to anyone not in allowed_users who invites the bot to a chat (at most once an hour
-    # each), before it leaves. {name} = assistant's name, {owner} = owner_name. Empty = don't reply.
     # Home Assistant script that gets your reply when you answer a relayed question (swipe-reply in Element).
     answer_script: str = "answer_claude"
+    # The first time you write each day, the reply opens with "Good morning, {owner_name}."
+    # (or afternoon / evening), unless Emma already greeted you herself.
+    greet_first_message: bool = True
+    # Sent to anyone not in allowed_users who invites the bot to a chat (at most once an hour
+    # each), before it leaves. {name} = assistant's name, {owner} = owner_name. Empty = don't reply.
     stranger_reply: str = (
         "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
     )
@@ -120,9 +128,11 @@ class MemoryConfig:
     growth_chars: int = 700
 
 
-def fill_greeting(template: str, name: str, owner: str) -> str:
-    """'Hello, {owner}.' -> 'Hello, Sam.' (or just 'Hello.' when there's no owner name)."""
-    text = template.replace("{name}", name).replace("{owner}", owner or "")
+def fill_greeting(template: str, name: str, owner: str, now: datetime | None = None) -> str:
+    """'{greeting}, {owner}.' -> 'Good morning, Sam.' (or just 'Good morning.' with no owner name)."""
+    from .clock import good_time
+
+    text = template.replace("{greeting}", good_time(now)).replace("{name}", name).replace("{owner}", owner or "")
     for gap in (", .", ",.", " .", ", !", " !", ", ?"):
         text = text.replace(gap, gap[-1])
     return " ".join(text.split())
@@ -138,6 +148,8 @@ class Config:
     text: TextConfig = field(default_factory=TextConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     name: str = "Emma"
+    # The home's time zone, like "Europe/London". Empty = ask Home Assistant.
+    timezone: str = ""
     state_dir: str = "/var/lib/emma-call"
     vad_model: str = "/opt/emma/models/silero_vad.onnx"
     log_level: str = "INFO"
@@ -166,6 +178,7 @@ def load_config(path: str | Path) -> Config:
         text=_section(TextConfig, raw.get("text"), "text"),
         memory=_section(MemoryConfig, raw.get("memory"), "memory"),
         name=raw.get("name", "Emma"),
+        timezone=raw.get("timezone", ""),
         state_dir=raw.get("state_dir", "/var/lib/emma-call"),
         vad_model=raw.get("vad_model", "/opt/emma/models/silero_vad.onnx"),
         log_level=raw.get("log_level", "INFO"),

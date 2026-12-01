@@ -120,6 +120,7 @@ class CallSession:
             text = fill_greeting(self.cfg.call.greeting, self.cfg.name, self.cfg.text.owner_name)
             log.info("greeting: %s", text)
             self.pipeline.say(text)
+            self.pipeline.brain.note_call_started()
 
     # ---------- LiveKit events ----------
     def _on_track_subscribed(self, track, publication, participant) -> None:

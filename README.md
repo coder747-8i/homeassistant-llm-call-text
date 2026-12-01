@@ -118,6 +118,13 @@ fills up. Home Assistant reads `GET /context` every minute and puts it in the ag
 [`extras/home-assistant-admin-tools`](extras/home-assistant-admin-tools)). `curl -X POST localhost:8890/reflect`
 runs the reflection by hand. Settings: `memory:` in the config (see the example).
 
+## Good morning, good afternoon, good evening
+
+The assistant keeps track of the time of day in the home's time zone (`timezone:` in the config, or Home
+Assistant's). A call always opens with the right one ("Good afternoon, Sam."), and the first text message of
+the day gets it in front of the reply. The memory service tells Home Assistant whether you've talked yet today
+(`talked_today`, `last_talk`), so voice through the Home Assistant app greets you the same way, once.
+
 ## Optional: let it read your logs
 
 [`extras/home-assistant-read-logs`](extras/home-assistant-read-logs) adds a **Read logs** tool to Home Assistant,

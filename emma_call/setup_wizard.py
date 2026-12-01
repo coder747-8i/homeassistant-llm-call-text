@@ -354,7 +354,7 @@ async def run_setup(config_path: str) -> int:
                 warn(f"Kokoro: {problem}")
             else:
                 ok(f"Kokoro voice {kokoro['voice']}")
-        greeting = oc.get("greeting") or "Hello, {owner}."
+        greeting = oc.get("greeting") or "{greeting}, {owner}."
 
         # --- direct chat
         print(f"\n{B}6. Direct chat{X}")

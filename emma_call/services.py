@@ -63,6 +63,17 @@ async def remember_exchange(http: aiohttp.ClientSession, url: str, channel: str,
         log.debug("memory log failed: %s", err)
 
 
+async def remember_line(http: aiohttp.ClientSession, url: str, channel: str, who: str, text: str) -> None:
+    """Send one line to the memory service (best effort)."""
+    try:
+        async with http.post(f"{url.rstrip('/')}/log", json={"channel": channel, "who": who, "text": text},
+                             timeout=aiohttp.ClientTimeout(total=5)) as r:
+            if r.status != 200:
+                log.debug("memory log: HTTP %s", r.status)
+    except Exception as err:
+        log.debug("memory log failed: %s", err)
+
+
 class HomeAssistantBrain:
     """Sends what you said to Home Assistant's conversation API and returns the answer.
 
@@ -105,8 +116,28 @@ class HomeAssistantBrain:
     async def ask(self, text: str) -> str:
         reply = await self._ask(text)
         if self.memory_url:
-            asyncio.create_task(remember_exchange(self.http, self.memory_url, self.channel, text, reply))
+            asyncio.create_task(self._remember(remember_exchange(self.http, self.memory_url, self.channel, text, reply)))
         return reply
+
+    def note_call_started(self) -> None:
+        """Tell memory a call began, so she doesn't greet again when you start talking."""
+        if self.memory_url:
+            asyncio.create_task(self._remember(remember_line(self.http, self.memory_url, "call", "user", "(called)")))
+
+    async def _remember(self, logging_done) -> None:
+        await logging_done
+        if not self.cfg.memory_sensor:
+            return
+        try:  # Home Assistant otherwise only rereads memory once a minute
+            async with self.http.post(
+                f"{self.cfg.url.rstrip('/')}/api/services/homeassistant/update_entity",
+                json={"entity_id": self.cfg.memory_sensor},
+                headers={"Authorization": f"Bearer {self.cfg.token}"}, timeout=aiohttp.ClientTimeout(total=10),
+            ) as r:
+                if r.status != 200:
+                    log.debug("memory sensor refresh: HTTP %s", r.status)
+        except Exception as err:
+            log.debug("memory sensor refresh failed: %s", err)
 
     async def _ask(self, text: str) -> str:
         cfg = self.cfg

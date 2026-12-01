@@ -2,6 +2,9 @@
 # /etc/emma/emma-call.yaml for you. After editing by hand: systemctl restart emma-call
 
 name: Emma
+# The home's time zone, for "good morning" and the nightly reflection. Leave it out to use
+# Home Assistant's (Settings > System > General).
+# timezone: Europe/London
 
 matrix:
   # Your ESS Matrix server (the address Element X uses), and Emma's account.
@@ -49,12 +52,15 @@ text:
   enabled: true
   # Anyone not in allowed_users who invites the bot gets this reply, then it leaves.
   owner_name: Sam
+  # The first message each day gets "Good morning, Sam." (or afternoon / evening) in front.
+  greet_first_message: true
   stranger_reply: "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
 
 call:
   enabled: true
+  # {greeting} = Good morning / Good afternoon / Good evening (time of the call),
   # {owner} = text.owner_name, {name} = the assistant's name
-  greeting: "Hello, {owner}."
+  greeting: "{greeting}, {owner}."
   # How long you must pause before Emma answers. Lower = snappier, but she may
   # cut in when you pause mid-sentence.
   end_silence_ms: 700
