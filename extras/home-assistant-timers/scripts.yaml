@@ -1,0 +1,146 @@
+start_timer:
+  alias: Start timer
+  icon: mdi:timer-play-outline
+  mode: queued
+  description: Starts a countdown timer. Use it whenever the user asks to set or start a timer. When it finishes,
+    the user gets a message automatically. Give the length in hours, minutes and seconds (e.g. 10 minutes = minutes
+    10).
+  fields:
+    hours:
+      description: Hours
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 23
+          mode: box
+    minutes:
+      description: Minutes
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 600
+          mode: box
+    seconds:
+      description: Seconds
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 3600
+          mode: box
+    label:
+      description: Optional name, e.g. pasta or laundry
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      h: '{{ hours | default(0) | int(0) }}'
+      m: '{{ minutes | default(0) | int(0) }}'
+      s: '{{ seconds | default(0) | int(0) }}'
+  - variables:
+      total: '{{ h * 3600 + m * 60 + s }}'
+      slot: '{% for i in [1,2,3] if is_state(''timer.emma_timer_'' ~ i, ''idle'') %}{% if loop.first %}{{ i }}{%
+        endif %}{% endfor %}'
+      desc: '{% set p = [] %}{% if h %}{% set p = p + [h ~ '' hour''] %}{% endif %}{% if m %}{% set p = p + [m ~
+        '' minute''] %}{% endif %}{% if s %}{% set p = p + [s ~ '' second''] %}{% endif %}{{ p | join('' '') }}'
+  - if:
+    - condition: template
+      value_template: '{{ total | int <= 0 }}'
+    then:
+    - variables:
+        result:
+          error: 'No timer started: the timer needs a length.'
+    - stop: no length
+      response_variable: result
+  - if:
+    - condition: template
+      value_template: '{{ slot == '''' }}'
+    then:
+    - variables:
+        result:
+          error: 'No timer started: three timers are already running. Ask the user which one to cancel.'
+    - stop: full
+      response_variable: result
+  - variables:
+      name: '{{ (label | default('''')) | trim or desc }}'
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.emma_timer_{{ slot }}_label
+    data:
+      value: '{{ name }}'
+  - action: timer.start
+    target:
+      entity_id: timer.emma_timer_{{ slot }}
+    data:
+      duration: '{{ ''%02d:%02d:%02d'' % ((total | int) // 3600, ((total | int) % 3600) // 60, (total | int) % 60)
+        }}'
+  - variables:
+      result:
+        started: '{{ name }}'
+        length: '{{ desc }}'
+        finishes_at: '{{ (now() + timedelta(seconds=total | int)).strftime(''%-I:%M %p'') }}'
+  - stop: done
+    response_variable: result
+check_timers:
+  alias: Check timers
+  icon: mdi:timer-sand
+  mode: parallel
+  description: Lists the running timers with how long each has left. Use it when the user asks about their timers
+    or how long is left.
+  fields: {}
+  sequence:
+  - variables:
+      timers: '{% set ns = namespace(l=[]) %}{% for i in [1,2,3] %}{% set t = ''timer.emma_timer_'' ~ i %}{% if
+        not is_state(t, ''idle'') %}{% set left = ((as_datetime(state_attr(t, ''finishes_at'')) - now()).total_seconds()
+        | int) if is_state(t, ''active'') else 0 %}{% set ns.l = ns.l + [{''name'': states(''input_text.emma_timer_''
+        ~ i ~ ''_label''), ''state'': states(t), ''left'': (((left // 3600) ~ ('' hour '' if left // 3600 == 1 else
+        '' hours '')) if left >= 3600 else '''') ~ ((((left % 3600) // 60) ~ ('' minute '' if (left % 3600) // 60
+        == 1 else '' minutes '')) if left >= 60 else '''') ~ ((left % 60) ~ ('' second'' if left % 60 == 1 else
+        '' seconds'')) if is_state(t, ''active'') else ''paused'', ''finishes_at'': (as_local(as_datetime(state_attr(t,
+        ''finishes_at''))).strftime(''%-I:%M %p'') if is_state(t, ''active'') else ''paused'')}] %}{% endif %}{%
+        endfor %}{{ ns.l }}'
+  - variables:
+      result:
+        running: '{{ timers }}'
+        count: '{{ timers | length }}'
+  - stop: done
+    response_variable: result
+cancel_timer:
+  alias: Cancel timer
+  icon: mdi:timer-off-outline
+  mode: queued
+  description: Cancels a running timer. Give the timer's name to cancel just that one; leave it out to cancel all
+    timers.
+  fields:
+    label:
+      description: Optional name of the timer to cancel, e.g. pasta. Leave out for all.
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      want: '{{ (label | default('''')) | trim | lower }}'
+      slots: '{% set ns = namespace(l=[]) %}{% for i in [1,2,3] if not is_state(''timer.emma_timer_'' ~ i, ''idle'')
+        %}{% set n = states(''input_text.emma_timer_'' ~ i ~ ''_label'') | lower %}{% set w = ('' '' ~ ((label |
+        default('''')) | lower) ~ '' '') | replace('' timers '', '' '') | replace('' timer '', '' '') | replace(''
+        the '', '' '') | replace('' my '', '' '') | trim %}{% if w in ['''', ''all'', ''every'', ''everything'',
+        ''all of'', ''all of them''] or (w in n) or (n in w) %}{% set ns.l = ns.l + [i] %}{% endif %}{% endfor %}{{
+        ns.l }}'
+  - variables:
+      names: '{{ slots | map(''string'') | map(''regex_replace'', ''^(.*)$'', ''input_text.emma_timer_\\1_label'')
+        | map(''states'') | list }}'
+  - repeat:
+      for_each: '{{ slots }}'
+      sequence:
+      - action: timer.cancel
+        target:
+          entity_id: timer.emma_timer_{{ repeat.item }}
+  - variables:
+      result: '{{ {''cancelled'': names, ''count'': slots | length} if slots | length else {''cancelled'': [], ''count'':
+        0, ''note'': ''No matching timer was running, nothing was cancelled.''} }}'
+  - stop: done
+    response_variable: result
+

@@ -90,6 +90,8 @@ Home Assistant administrator. Change the event name with `home_assistant.message
 
 [`extras/home-assistant-tasks`](extras/home-assistant-tasks) has a ready-made example: a calendar
 tool, a task tool with due dates, and a morning message when tasks are due.
+[`extras/home-assistant-timers`](extras/home-assistant-timers) adds timers that work from chat and calls
+and message you when they finish (Home Assistant's own timers only work on voice devices).
 
 ## Optional: let it read your logs
 

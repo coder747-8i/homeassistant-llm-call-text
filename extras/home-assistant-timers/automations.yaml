@@ -1,0 +1,36 @@
+- id: emma_timer_finished
+  alias: 'Emma: timer finished message'
+  description: When one of Emma's timers finishes, Emma messages you in her chat.
+  triggers:
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: timer.emma_timer_1
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: timer.emma_timer_2
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: timer.emma_timer_3
+  actions:
+  - variables:
+      name: '{{ states(''input_text.emma_timer_'' ~ trigger.event.data.entity_id[-1] ~ ''_label'') }}'
+  - event: emma_call_message
+    event_data:
+      message: Your {{ name if name not in ['', 'unknown'] else '' }} timer is done!
+  mode: queued
+- id: emma_reapply_timer_intents
+  alias: 'Emma: re-apply timer commands'
+  description: After Home Assistant starts, reload intent_script so 'set a timer' etc. use Emma's timers instead
+    of the built-in device-only timers.
+  triggers:
+  - trigger: homeassistant
+    event: start
+  actions:
+  - delay:
+      seconds: 30
+  - action: intent_script.reload
+  mode: single
+

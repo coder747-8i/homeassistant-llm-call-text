@@ -1,0 +1,58 @@
+# Emma's timers: Home Assistant's own timer commands only work on voice devices (not in chat or on
+# calls), so point them at Emma's timer scripts. They message you in Element when they finish.
+# Re-applied 30 s after every start by automation "Emma: re-apply timer commands".
+# Remove this block if a voice device (e.g. an Echo Dot with EchoMuse) should ring its own timers.
+intent_script:
+  HassStartTimer:
+    description: "Start one of Emma's timers; the user gets a message when it finishes"
+    action:
+      - action: script.start_timer
+        data:
+          hours: "{{ hours | default(0) }}"
+          minutes: "{{ minutes | default(0) }}"
+          seconds: "{{ seconds | default(0) }}"
+          label: "{{ name | default('') }}"
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.error is defined %}{{ action_response.error | replace('No timer started: ', '') | replace(' Ask the user which one to cancel.', ' Cancel one first.') }}
+        {%- else %}{{ action_response.started | capitalize }} timer started. It goes off at {{ action_response.finishes_at }}.{% endif %}
+  HassCancelTimer:
+    description: "Cancel one of Emma's timers by name or length"
+    action:
+      - action: script.cancel_timer
+        data:
+          label: >-
+            {% if name is defined and name %}{{ name }}{% else %}{% set p = [] %}
+            {%- if start_hours is defined %}{% set p = p + [(start_hours | int) ~ ' hour'] %}{% endif %}
+            {%- if start_minutes is defined %}{% set p = p + [(start_minutes | int) ~ ' minute'] %}{% endif %}
+            {%- if start_seconds is defined %}{% set p = p + [(start_seconds | int) ~ ' second'] %}{% endif %}{{ p | join(' ') }}{% endif %}
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.count | int > 0 %}Cancelled the {{ action_response.cancelled | join(' and ') }} timer.{% else %}No timer like that is running.{% endif %}
+  HassCancelAllTimers:
+    description: "Cancel all of Emma's timers"
+    action:
+      - action: script.cancel_timer
+        data: {}
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% set n = action_response.count | int %}{% if n == 0 %}There were no timers running.{% elif n == 1 %}Cancelled your {{ action_response.cancelled[0] }} timer.{% else %}Cancelled all {{ n }} timers.{% endif %}
+  HassTimerStatus:
+    description: "Say how long is left on Emma's timers"
+    action:
+      - action: script.check_timers
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% set l = action_response.running %}{% if not l %}No timers are running.{% else %}{% for t in l %}{{ t.name | capitalize }} timer: {{ t.left }} left{% if t.state == 'paused' %} (paused){% endif %}.{% if not loop.last %} {% endif %}{% endfor %}{% endif %}
