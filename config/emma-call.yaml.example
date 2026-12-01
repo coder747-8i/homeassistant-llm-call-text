@@ -64,3 +64,11 @@ call:
 state_dir: /var/lib/emma/emma-call
 vad_model: /opt/emma/models/silero_vad.onnx
 log_level: INFO
+
+# Long-term memory (the emma-memory service). Defaults shown.
+memory:
+  enabled: true
+  dir: /var/lib/emma/memory
+  port: 8890
+  reflect_at: "03:30"        # nightly reflection
+  model: ""                  # empty = whichever model Ollama has loaded

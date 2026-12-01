@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
+
 
 import aiohttp
 from wyoming.asr import Transcribe, Transcript
@@ -50,6 +52,17 @@ class WhisperSTT:
         return re.sub(r"[^a-z .]", "", text.lower()).strip(" .") in _HALLUCINATIONS
 
 
+async def remember_exchange(http: aiohttp.ClientSession, url: str, channel: str, heard: str, said: str) -> None:
+    """Send one exchange to the memory service (best effort)."""
+    try:
+        async with http.post(f"{url.rstrip('/')}/log", json={"channel": channel, "heard": heard, "said": said},
+                             timeout=aiohttp.ClientTimeout(total=5)) as r:
+            if r.status != 200:
+                log.debug("memory log: HTTP %s", r.status)
+    except Exception as err:
+        log.debug("memory log failed: %s", err)
+
+
 class HomeAssistantBrain:
     """Sends what you said to Home Assistant's conversation API and returns the answer.
 
@@ -60,10 +73,13 @@ class HomeAssistantBrain:
 
     _FALLBACK_CODES = {"no_intent_match", "no_valid_targets"}
 
-    def __init__(self, cfg: HomeAssistantConfig, session: aiohttp.ClientSession) -> None:
+    def __init__(self, cfg: HomeAssistantConfig, session: aiohttp.ClientSession,
+                 memory_url: str = "", channel: str = "text") -> None:
         self.cfg = cfg
         self.http = session
         self.conversation_id: str | None = None
+        self.memory_url = memory_url
+        self.channel = channel
 
     def new_call(self) -> None:
         self.conversation_id = None
@@ -87,6 +103,12 @@ class HomeAssistantBrain:
         return ((speech.get("plain") or {}).get("speech") or "").strip()
 
     async def ask(self, text: str) -> str:
+        reply = await self._ask(text)
+        if self.memory_url:
+            asyncio.create_task(remember_exchange(self.http, self.memory_url, self.channel, text, reply))
+        return reply
+
+    async def _ask(self, text: str) -> str:
         cfg = self.cfg
         if cfg.local_first and cfg.agent_id != "conversation.home_assistant":
             result = await self._process(text, "conversation.home_assistant", None)

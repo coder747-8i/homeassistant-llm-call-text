@@ -1,0 +1,14 @@
+[Unit]
+Description=Emma: long-term memory (Markdown files in /var/lib/emma/memory, port 8890)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+User=emma
+Group=emma
+ExecStart=/opt/emma/emma-call/bin/emma-call memory --config /etc/emma/emma-call.yaml
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

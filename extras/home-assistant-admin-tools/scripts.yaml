@@ -1,4 +1,5 @@
-# Emma's admin tools. Replace YOUR_ADMIN_USER_ID (Settings > People > Users, open a user, the ID in the address).
+# Emma's tools. Replace YOUR_ADMIN_USER_ID (Settings > People > Users, open a user, the ID in the address).
+# Remember / Forget / Recall need the emma-memory service; Answer Claude Code needs the relay (see README).
 home_summary:
   alias: Home summary
   icon: mdi:home-analytics
@@ -295,7 +296,7 @@ schedule_action:
     - stop: ask first
       response_variable: result
   - variables:
-      aid: emma_{{ now().strftime('%Y%m%d%H%M%S') }}
+      aid: emma_{{ now().strftime('%Y%m%d%H%M%S%f') }}
       at: '{{ as_datetime(when).strftime(''%H:%M:%S'') }}'
       nice: '{{ as_datetime(when).strftime(''%-I:%M %p'') }}'
       day: '{{ as_datetime(when).date() | string }}'
@@ -574,34 +575,46 @@ create_automation:
   alias: Create automation
   icon: mdi:robot-happy-outline
   mode: queued
-  description: 'Creates a Home Assistant automation from triggers, conditions and actions in Home Assistant''s JSON format,
-    for anything that isn''t just ''at a time'' (use Schedule action for those). Example: when motion in the living room after
-    sunset, turn on the lamp: triggers [{"trigger": "state", "entity_id": "binary_sensor.living_room_motion", "to": "on"}],
-    conditions [{"condition": "sun", "after": "sunset"}], actions [{"action": "switch.turn_on", "target": {"entity_id": "switch.bedroom_lamp"}}].
-    Read the plan back to the user in plain words before creating it.'
+  description: 'Creates an automation for ''when this happens (and if that''s true), then do this / tell me that'', for anything
+    that isn''t simply ''at a time'' (use Schedule action for those). Triggers, conditions and actions use Home Assistant''s
+    JSON format; look up entity_ids with Find devices first. Examples: WHEN the lamp is turned off after 10 pm THEN lock the
+    front door and say goodnight: triggers [{"trigger": "state", "entity_id": "switch.bedroom_lamp", "to": "off"}], conditions
+    [{"condition": "time", "after": "22:00:00"}], actions [{"action": "lock.lock", "target": {"entity_id": "lock.front_door"}}],
+    message "Goodnight, the front door is locked.". WHEN motion in the living room after sunset THEN turn the lamp on, ELSE
+    (daytime) do nothing: triggers [{"trigger": "state", "entity_id": "binary_sensor.living_room_motion", "to": "on"}], actions
+    [{"if": [{"condition": "sun", "after": "sunset"}], "then": [{"action": "switch.turn_on", "target": {"entity_id": "switch.bedroom_lamp"}}]}].
+    WHEN the front door has been unlocked for 10 minutes THEN tell me: triggers [{"trigger": "state", "entity_id": "lock.front_door",
+    "to": "unlocked", "for": {"minutes": 10}}], actions [], message "The front door has been unlocked for 10 minutes.". WHEN
+    one of your scheduled actions runs, trigger on the device it changes. Say the plan back to the user in plain words and
+    get a yes before creating it.'
   fields:
     name:
-      description: Short name, e.g. 'Lamp on with living room motion at night'
+      description: Short name, e.g. 'Lock up when the lamp goes off at night'
       required: true
       selector:
         text: {}
     triggers:
-      description: JSON list of triggers
+      description: JSON list of triggers (when)
       required: true
       selector:
         text: {}
     conditions:
-      description: JSON list of conditions (optional)
+      description: Optional JSON list of conditions (only if)
       required: false
       selector:
         text: {}
     actions:
-      description: JSON list of actions
+      description: JSON list of actions (then); may be [] if it only sends a message
       required: true
       selector:
         text: {}
+    message:
+      description: 'Optional: what Emma tells the user each time it runs, e.g. ''Goodnight, the door is locked.'''
+      required: false
+      selector:
+        text: {}
     notify:
-      description: Message the user every time it runs
+      description: Send a generic 'automation ran' message each time (not needed if message is given)
       required: false
       selector:
         boolean: {}
@@ -616,21 +629,62 @@ create_automation:
     - stop: not admin
       response_variable: result
   - variables:
-      aid: emma_custom_{{ now().strftime('%Y%m%d%H%M%S') }}
-      acts: '{{ (actions | from_json) + ([{''event'': ''emma_call_message'', ''event_data'': {''message'': ''Automation ran:
-        '' ~ name ~ ''.''}}] if notify | default(false) | bool else []) }}'
+      aid: emma_custom_{{ now().strftime('%Y%m%d%H%M%S%f') }}
+      msg: '{{ (message | default('''') | trim) or ((''Automation ran: '' ~ name ~ ''.'') if notify | default(false) | bool
+        else '''') }}'
+      ac: '{% set x = actions | default([]) %}{% set x = x if x is list else ((x | from_json([])) if x | trim else []) %}{{
+        [x] if x is mapping else x }}'
   - variables:
-      cfg: '{{ {''alias'': ''Emma: '' ~ name, ''description'': ''Made by Emma on '' ~ now().strftime(''%b %-d'') ~ ''.'',
-        ''mode'': ''single'', ''triggers'': triggers | from_json, ''conditions'': (conditions | from_json) if (conditions
-        | default('''') | trim) else [], ''actions'': acts} }}'
+      co: '{% set x = conditions | default([]) %}{% set x = x if x is list else ((x | from_json([])) if x | trim else [])
+        %}{{ [x] if x is mapping else x }}'
+  - variables:
+      fors: '{{ co | selectattr(''for'', ''defined'') | map(attribute=''for'') | list }}'
+      co: '{{ co | rejectattr(''for'', ''defined'') | rejectattr(''condition'', ''in'', [''duration'', ''for'']) | list }}'
+  - variables:
+      tr: '{% set x = triggers | default([]) %}{% set x = x if x is list else ((x | from_json([])) if x | trim else []) %}{%
+        set x = [x] if x is mapping else x %}{% set ns = namespace(l=[]) %}{% for t in x %}{% set t = t if (''trigger'' in
+        t or ''platform'' in t) else dict(t, trigger=(''state'' if ''entity_id'' in t else ''event'')) %}{% set t = dict(t,
+        **{''for'': fors[0]}) if fors and t.get(''trigger'', t.get(''platform'')) == ''state'' and ''for'' not in t else t
+        %}{% set ns.l = ns.l + [t] %}{% endfor %}{{ ns.l }}'
+  - variables:
+      acts: '{{ ac + ([{''event'': ''emma_call_message'', ''event_data'': {''message'': msg}}] if msg else []) }}'
+  - if:
+    - condition: template
+      value_template: '{{ acts | length == 0 or tr | length == 0 }}'
+    then:
+    - variables:
+        result:
+          error: 'Not created: it needs at least one trigger, and actions or a message.'
+    - stop: empty
+      response_variable: result
+  - variables:
+      fix: '{% set raw = {''alias'': ''Emma: '' ~ name, ''description'': ''Made by Emma on '' ~ now().strftime(''%b %-d'')
+        ~ ''.'', ''mode'': ''single'', ''triggers'': tr, ''conditions'': co, ''actions'': acts} | tojson %}{% set ns = namespace(t=raw
+        | regex_replace(''^'', ''''), bad=[]) %}{% set ids = namespace(l=raw | regex_findall(''"entity_id": "([a-z_]+[.][a-z0-9_]+)"''))
+        %}{% for lst in raw | regex_findall(''"entity_id": [[]([^]]*)[]]'') %}{% set ids.l = ids.l + (lst | regex_findall(''"([a-z_]+[.][a-z0-9_]+)"''))
+        %}{% endfor %}{% for i in ids.l | unique %}{% if not expand(i) %}{% set d = i.split(''.'')[0] %}{% set w = i.split(''.'')[1].replace(''_'',
+        '' '') %}{% set c = states[d] | selectattr(''name'', ''search'', ''(?i)'' ~ w) | map(attribute=''entity_id'') | list
+        %}{% if c | length == 1 %}{% set ns.t = ns.t | regex_replace(''"'' ~ i ~ ''"'', ''"'' ~ c[0] ~ ''"'') %}{% else %}{%
+        set ns.bad = ns.bad + [i] %}{% endif %}{% endif %}{% endfor %}{{ {''cfg'': ns.t | from_json, ''bad'': ns.bad} }}'
+  - if:
+    - condition: template
+      value_template: '{{ fix.bad | length > 0 }}'
+    then:
+    - variables:
+        result: '{{ {''error'': ''Unknown device '' ~ fix.bad | join('', '') ~ ''. Use Find devices to get the exact entity_id,
+          then try again.''} }}'
+    - stop: bad id
+      response_variable: result
+  - variables:
+      cfg: '{{ fix.cfg }}'
   - action: rest_command.emma_ha_post
     data:
       path: config/automation/config/{{ aid }}
       body: '{{ cfg | tojson }}'
     response_variable: resp
   - variables:
-      result: '{{ {''created'': cfg.alias, ''message_each_time'': notify | default(false) | bool} if resp.status == 200 else
-        {''error'': ''Home Assistant refused it: '' ~ (resp.content | string)[:300]} }}'
+      result: '{{ {''created'': cfg.alias, ''tells_you'': msg or ''nothing''} if resp.status == 200 else {''error'': ''Home
+        Assistant refused it: '' ~ (resp.content | string)[:300]} }}'
   - stop: done
     response_variable: result
 cancel_scheduled_action:
@@ -686,5 +740,139 @@ cancel_scheduled_action:
     response_variable: resp
   - variables:
       result: '{{ {''cancelled'': aname} if resp.status == 200 else {''error'': ''Could not cancel it.''} }}'
+  - stop: done
+    response_variable: result
+remember:
+  alias: Remember
+  icon: mdi:brain
+  mode: queued
+  description: 'Saves something to Emma''s long-term memory. Use it whenever the user asks you to remember something, AND
+    on your own whenever they mention something worth knowing later: a preference, routine, plan, date, person in their life,
+    or how they like things done. Keep each fact short.'
+  fields:
+    fact:
+      description: The fact, short, e.g. 'Likes the bedroom at 68 degrees at night'
+      required: true
+      selector:
+        text: {}
+    about:
+      description: '''user'' for facts about the user, ''home'' for the house, devices, other people or anything else'
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - action: rest_command.emma_memory_post
+    data:
+      path: remember
+      body: '{{ {''fact'': fact, ''about'': about | default(''user'')} | tojson }}'
+    response_variable: resp
+    continue_on_error: true
+  - variables:
+      result: '{{ {''error'': ''My memory is offline right now.''} if resp.status is not defined or resp.status != 200 else
+        resp.content }}'
+  - stop: done
+    response_variable: result
+forget:
+  alias: Forget
+  icon: mdi:brain-off
+  mode: queued
+  description: Removes something from Emma's long-term memory when the user says to forget it or that it is no longer true.
+  fields:
+    text:
+      description: Words from the fact to forget
+      required: true
+      selector:
+        text: {}
+  sequence:
+  - action: rest_command.emma_memory_post
+    data:
+      path: forget
+      body: '{{ {''text'': text} | tojson }}'
+    response_variable: resp
+    continue_on_error: true
+  - variables:
+      result: '{{ {''error'': ''My memory is offline right now.''} if resp.status is not defined or resp.status != 200 else
+        resp.content }}'
+  - stop: done
+    response_variable: result
+recall:
+  alias: Recall
+  icon: mdi:history
+  mode: parallel
+  description: Searches every past conversation and Emma's journal. Use it when the user refers to something from before ('what
+    did I say about...', 'when did we talk about...', 'remind me what...') and it isn't in what you already know.
+  fields:
+    query:
+      description: A few key words to look for
+      required: true
+      selector:
+        text: {}
+  sequence:
+  - action: rest_command.emma_memory_get
+    data:
+      path: search?q={{ query | urlencode }}
+    response_variable: resp
+    continue_on_error: true
+  - variables:
+      result: '{{ {''error'': ''My memory is offline right now.''} if resp.status is not defined or resp.status != 200 else
+        resp.content }}'
+  - stop: done
+    response_variable: result
+answer_claude:
+  alias: Answer Claude Code
+  icon: mdi:reply
+  mode: queued
+  description: Sends the user's answer back to Claude Code (or another program) that asked them a question through Emma. Use
+    it when the user answers or responds to that question, e.g. 'tell Claude to use option B' or 'yes, go ahead'. Pass their
+    answer in their own words.
+  fields:
+    answer:
+      description: The user's answer, in their words
+      required: true
+      selector:
+        text: {}
+    reply_id:
+      description: Leave empty (the waiting question is used)
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      rid: '{{ (reply_id | default('''') | trim) or states(''input_text.claude_pending_reply'') }}'
+  - if:
+    - condition: template
+      value_template: '{{ rid in ['''', ''unknown'', ''unavailable''] }}'
+    then:
+    - variables:
+        result:
+          error: No question is waiting for an answer.
+    - stop: none
+      response_variable: result
+  - action: shell_command.emma_relay_write
+    data:
+      reply_id: '{{ rid }}'
+      answer: '{{ answer }}'
+    response_variable: out
+  - if:
+    - condition: template
+      value_template: '{{ rid == states(''input_text.claude_pending_reply'') }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.claude_pending_reply
+      data:
+        value: ''
+  - variables:
+      result: '{{ {''sent'': answer, ''question_was'': states(''input_text.claude_pending_question'')} if out.returncode ==
+        0 else {''error'': ''Could not pass it on: '' ~ out.stdout} }}'
   - stop: done
     response_variable: result

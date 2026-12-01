@@ -89,9 +89,33 @@ class TextConfig:
     owner_name: str = ""
     # Sent to anyone not in allowed_users who invites the bot to a chat (at most once an hour
     # each), before it leaves. {name} = assistant's name, {owner} = owner_name. Empty = don't reply.
+    # Home Assistant script that gets your reply when you answer a relayed question (swipe-reply in Element).
+    answer_script: str = "answer_claude"
     stranger_reply: str = (
         "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
     )
+
+
+@dataclass
+class MemoryConfig:
+    # Long-term memory (see emma_call/memory.py). Runs as the emma-memory service.
+    enabled: bool = True
+    # Where the bot sends conversations to remember.
+    url: str = "http://127.0.0.1:8890"
+    listen_host: str = "0.0.0.0"
+    port: int = 8890
+    dir: str = "/var/lib/emma/memory"
+    # The local model that reflects every night (empty = whichever model Ollama has loaded).
+    ollama_url: str = "http://127.0.0.1:11434"
+    model: str = ""
+    num_ctx: int = 16384
+    reflect_at: str = "03:30"
+    # Size limits (characters) of what goes into the assistant's instructions.
+    soul_chars: int = 2500
+    user_chars: int = 2500
+    memory_chars: int = 2500
+    context_chars: int = 2500
+    growth_chars: int = 700
 
 
 def fill_greeting(template: str, name: str, owner: str) -> str:
@@ -110,6 +134,7 @@ class Config:
     kokoro: KokoroConfig = field(default_factory=KokoroConfig)
     call: CallConfig = field(default_factory=CallConfig)
     text: TextConfig = field(default_factory=TextConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     name: str = "Emma"
     state_dir: str = "/var/lib/emma-call"
     vad_model: str = "/opt/emma/models/silero_vad.onnx"
@@ -137,6 +162,7 @@ def load_config(path: str | Path) -> Config:
         kokoro=_section(KokoroConfig, raw.get("kokoro"), "kokoro"),
         call=_section(CallConfig, raw.get("call"), "call"),
         text=_section(TextConfig, raw.get("text"), "text"),
+        memory=_section(MemoryConfig, raw.get("memory"), "memory"),
         name=raw.get("name", "Emma"),
         state_dir=raw.get("state_dir", "/var/lib/emma-call"),
         vad_model=raw.get("vad_model", "/opt/emma/models/silero_vad.onnx"),

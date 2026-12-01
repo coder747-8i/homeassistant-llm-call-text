@@ -24,7 +24,8 @@ _LEGACY_SLOT = "m.call#ROOM"
 
 class SyncHandler(Protocol):
     async def on_call_signal(self, room_id: str, rang: bool) -> None: ...
-    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None: ...
+    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None,
+                      reply_to: str | None = None) -> None: ...
     async def on_encrypted(self, room_id: str, sender: str) -> None: ...
     async def on_new_room(self, room_id: str, inviter: str) -> None: ...
     async def on_stranger(self, room_id: str, inviter: str) -> None: ...
@@ -266,7 +267,9 @@ class Matrix:
     async def send_notice(self, room_id: str, text: str) -> None:
         await self.send_text(room_id, text, notice=True)
 
-    async def send_text(self, room_id: str, text: str, *, notice: bool = False, reply_to: str | None = None) -> None:
+    async def send_text(self, room_id: str, text: str, *, notice: bool = False,
+                        reply_to: str | None = None) -> str | None:
+        """Send a message; returns its event ID (None if it failed)."""
         content: dict = {"msgtype": "m.notice" if notice else "m.text", "body": text}
         if reply_to:
             content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to}}
@@ -274,8 +277,11 @@ class Matrix:
             resp = await self.client.room_send(room_id, "m.room.message", content)
             if isinstance(resp, nio.RoomSendError):
                 log.warning("could not send message: %s", resp.message)
+                return None
+            return getattr(resp, "event_id", None)
         except Exception as err:  # never let a message break anything else
             log.warning("could not send message: %s", err)
+            return None
 
     async def typing(self, room_id: str, on: bool) -> None:
         try:
@@ -337,7 +343,10 @@ class Matrix:
                         if content.get("msgtype") == "m.text" and content.get("body", "").strip():
                             if "m.new_content" in content:
                                 continue  # an edit of an earlier message
-                            await handler.on_text(room_id, sender, content["body"].strip(), src.get("event_id"))
+                            reply_to = ((content.get("m.relates_to") or {}).get("m.in_reply_to") or {}).get("event_id")
+                            body = "\n".join(l for l in content["body"].splitlines() if not l.startswith("> ")).strip()
+                            await handler.on_text(room_id, sender, body or content["body"].strip(),
+                                                  src.get("event_id"), reply_to)
                     elif etype == "m.room.encrypted" and self.is_allowed(sender):
                         await handler.on_encrypted(room_id, sender)
                 if touched:

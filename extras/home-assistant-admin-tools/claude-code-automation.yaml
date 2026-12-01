@@ -1,7 +1,7 @@
 - id: emma_claude_code_messages
   alias: 'Emma: messages from Claude Code'
-  description: Claude Code (on any computer) posts here when it finishes something; Emma passes it on in her chat.
-    The webhook can only send you a message.
+  description: Claude Code (on any computer) posts here when it finishes something or has a question; Emma passes
+    it on in her chat. Questions with a reply_id can be answered by replying. The webhook can only send you a message.
   triggers:
   - trigger: webhook
     webhook_id: claude-code-CHANGE-ME-to-a-long-random-string
@@ -9,6 +9,28 @@
     - POST
     local_only: false
   actions:
+  - variables:
+      j: '{{ dict(trigger.json.items()) if trigger.json is defined and trigger.json is mapping else {} }}'
+      f: '{{ dict(trigger.data.items()) if trigger.data is defined and trigger.data is mapping else {} }}'
+  - variables:
+      rid: '{% set r = (j.reply_id | default(f.reply_id | default(''''))) | string | trim %}{{ r if r is match(''^[A-Za-z0-9_-]{16,80}$'')
+        else '''' }}'
+      kind: '{{ (j.kind | default(f.kind | default(''done''))) | string | lower | trim }}'
+      q: '{{ (j.message | default(f.message | default(''''))) | string | trim }}'
+  - if:
+    - condition: template
+      value_template: '{{ rid != '''' }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.claude_pending_reply
+      data:
+        value: '{{ rid }}'
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.claude_pending_question
+      data:
+        value: '{{ q[:250] }}'
   - event: emma_call_message
     event_data:
       message: '{%- set j = trigger.json if trigger.json is defined and trigger.json is mapping else {} -%}
@@ -28,7 +50,9 @@
         ran into a problem'' ~ where ~ ''.''} -%}
 
         {{ intro[kind] if kind in intro else ''A message from Claude Code'' ~ where ~ ''.'' }}{{ ("\n\nHere''s what
-        it said: " ~ msg[:3500]) if msg else '''' }}'
+        it said: " ~ msg[:3500]) if msg else '''' }}{{ "\n\nJust reply to this message (or tell me your answer)
+        and I''ll pass it on." if rid else '''' }}'
+      reply_id: '{{ rid }}'
   mode: queued
   max: 20
 

@@ -96,6 +96,28 @@ and message you when they finish (Home Assistant's own timers only work on voice
 (home summary, control anything, one-time and repeating scheduled actions, managing automations) and a
 webhook so Claude Code can message you through the bot when it finishes something.
 
+## Memory
+
+The `emma-memory` service (installed with the bot) gives the assistant a long-term memory, kept as Markdown next to the
+model in `/var/lib/emma/memory/`:
+
+| File | What it is |
+|---|---|
+| `SOUL.md` | Who the assistant is and how it talks. Edit it freely; it adds lines under "How I've grown" |
+| `USER.md` | What it knows about you |
+| `MEMORY.md` | Its notes: the home, people, ongoing things, follow-ups |
+| `CONTEXT.md` | Short-term memory: today's conversations, cleared every night |
+| `journal/` | A diary entry per day, written by the assistant |
+| `logs/` | Every conversation word for word (searchable with *Recall*) |
+| `history/` | A copy of the files before each nightly change |
+
+Every conversation (text, calls, and the messages it sends you) is logged. Every night at 03:30 the local model
+reads the day, adds new facts about you and the home, removes outdated ones, writes the journal, notes how it should
+talk differently, merges notes that outgrow their budget, and clears `CONTEXT.md`, so a small model's context never
+fills up. Home Assistant reads `GET /context` every minute and puts it in the agent's instructions (see
+[`extras/home-assistant-admin-tools`](extras/home-assistant-admin-tools)). `curl -X POST localhost:8890/reflect`
+runs the reflection by hand. Settings: `memory:` in the config (see the example).
+
 ## Optional: let it read your logs
 
 [`extras/home-assistant-read-logs`](extras/home-assistant-read-logs) adds a **Read logs** tool to Home Assistant,

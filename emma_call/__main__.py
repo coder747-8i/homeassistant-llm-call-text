@@ -3,6 +3,7 @@
   emma-call setup                 interactive setup (writes the config)
   emma-call run [--config FILE]   run the bot (what the systemd service does)
   emma-call new-chat              set the bot's display name and open a new direct chat with you
+  emma-call memory                run the long-term memory service
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ class App:
         self.private_chats: dict[str, str] = {}  # user -> unencrypted chat made this run
         self.stranger_replied: dict[str, float] = {}  # sender -> when we last answered them
         self.tasks: set[asyncio.Task] = set()
+        self.questions: dict[str, str] = {}  # event ID of a relayed question -> its reply_id
+
+    def _memory_url(self) -> str:
+        return self.cfg.memory.url if self.cfg.memory.enabled else ""
 
     def spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -139,19 +144,55 @@ class App:
                     continue
                 self.watcher(room_id)
             log.info("message from Home Assistant to %s: %s", user, text)
-            await self.matrix.send_text(room_id, text)
+            sent = await self.matrix.send_text(room_id, text)
+            reply_id = str(data.get("reply_id") or "")
+            if sent and reply_id:
+                self.questions[sent] = reply_id
+            if self._memory_url():
+                try:
+                    async with self.http.post(f"{self._memory_url()}/log", json={"channel": "notice", "who": "assistant", "text": text},
+                                              timeout=aiohttp.ClientTimeout(total=5)):
+                        pass
+                except Exception:
+                    pass
 
-    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
+    async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None,
+                      reply_to: str | None = None) -> None:
         if not self.cfg.text.enabled:
             return
+        if reply_to and reply_to in self.questions:
+            self.spawn(self._relay_answer(room_id, self.questions[reply_to], body, event_id))
+            return
         self.spawn(self._answer_text(room_id, sender, body, event_id))
+
+    async def _relay_answer(self, room_id: str, reply_id: str, answer: str, event_id: str | None) -> None:
+        """You replied to a question from another program (e.g. Claude Code): send the answer back."""
+        if event_id:
+            await self.matrix.mark_read(room_id, event_id)
+        ha = self.cfg.home_assistant
+        try:
+            async with self.http.post(
+                f"{ha.url.rstrip('/')}/api/services/script/{self.cfg.text.answer_script}",
+                json={"answer": answer, "reply_id": reply_id},
+                headers={"Authorization": f"Bearer {ha.token}"}, timeout=aiohttp.ClientTimeout(total=20),
+            ) as r:
+                ok = r.status == 200
+        except aiohttp.ClientError:
+            ok = False
+        note = "Passed your answer on." if ok else "I couldn't pass that on: Home Assistant didn't take it."
+        await self.matrix.send_text(room_id, note, notice=True, reply_to=event_id)
+        log.info("answer to question %s: %s (%s)", reply_id[:8], answer, "sent" if ok else "failed")
+        if self._memory_url():
+            from .services import remember_exchange
+            await remember_exchange(self.http, self._memory_url(), "text", f"(answering a question) {answer}", note)
 
     async def _answer_text(self, room_id: str, sender: str, body: str, event_id: str | None) -> None:
         lock = self.chat_locks.setdefault(room_id, asyncio.Lock())
         async with lock:  # answer messages in order
             brain = self.chats.get(room_id)
             if brain is None:
-                brain = self.chats[room_id] = HomeAssistantBrain(self.cfg.home_assistant, self.http)
+                brain = self.chats[room_id] = HomeAssistantBrain(
+                    self.cfg.home_assistant, self.http, self._memory_url(), "text")
             if event_id:
                 await self.matrix.mark_read(room_id, event_id)
             await self.matrix.typing(room_id, True)
@@ -259,6 +300,8 @@ def main() -> None:
     p_setup.add_argument("--config", default=DEFAULT_CONFIG)
     p_chat = sub.add_parser("new-chat", help="set the display name and open a new direct chat with you")
     p_chat.add_argument("--config", default=DEFAULT_CONFIG)
+    p_mem = sub.add_parser("memory", help="run the long-term memory service (emma-memory)")
+    p_mem.add_argument("--config", default=DEFAULT_CONFIG)
     # Old style: emma-call --config FILE
     parser.add_argument("--config", dest="legacy_config")
     args = parser.parse_args()
@@ -272,6 +315,11 @@ def main() -> None:
         sys.exit(asyncio.run(run_setup(args.config)))
     if args.cmd == "new-chat":
         sys.exit(asyncio.run(new_chat(args.config)))
+    if args.cmd == "memory":
+        from .memory import serve
+
+        asyncio.run(serve(load_config(args.config)))
+        return
     config = getattr(args, "config", None) or args.legacy_config or DEFAULT_CONFIG
     asyncio.run(run(config))
 

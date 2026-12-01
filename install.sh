@@ -13,6 +13,7 @@
 #   emma-voice-bridge   Emma's voice for Home Assistant (Wyoming)   tcp 10310
 #   emma-searxng        web search for the AI                       tcp 8888
 #   emma-call           answers Element X calls                     (outbound only)
+#   emma-memory         long-term memory (Markdown in /var/lib/emma/memory)  tcp 8890
 #   ollama              the AI model (GPU)                          tcp 11434
 set -euo pipefail
 
@@ -145,6 +146,8 @@ if want call; then
   fi
   ln -sf $OPT/emma-call/bin/emma-call /usr/local/bin/emma-call
   unit emma-call.service
+  unit emma-memory.service
+  install -d -o emma -g emma -m 750 $VAR/memory
 fi
 
 # ---------------------------------------------------------------- ollama
@@ -182,6 +185,7 @@ want searxng  && start emma-searxng.service
 want ollama   && start ollama.service
 if want call; then
   if [ -s $ETC/emma-call.yaml ]; then
+    start emma-memory.service
     start emma-call.service
   elif [ -t 0 ]; then
     say "Setup: a few questions and you're done"

@@ -93,7 +93,7 @@ class CallSession:
             track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         )
 
-        brain = HomeAssistantBrain(cfg.home_assistant, self.http)
+        brain = HomeAssistantBrain(cfg.home_assistant, self.http, cfg.memory.url if cfg.memory.enabled else "", "call")
         brain.new_call()
         self.pipeline = VoicePipeline(
             cfg.call,

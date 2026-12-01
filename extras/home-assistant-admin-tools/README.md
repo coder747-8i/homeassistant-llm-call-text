@@ -10,7 +10,9 @@ Gives the assistant the run of Home Assistant (for admin users only) and lets ot
 | **Schedule action** | "At 10 pm turn off the lamp", "in 20 minutes turn off the TV", "every weekday at 6:30 turn on the lamp". One-time ones message you when done and delete themselves. For repeating ones the tool refuses until the assistant has asked whether you want a message every time |
 | **Cancel scheduled action** | "Cancel the lamp at 10 pm" |
 | **Manage automations** | List, explain, turn on/off, run now, delete, and switch "message me each time" on or off |
-| **Create automation** | "When there's motion in the living room after sunset, turn on the lamp" (the assistant reads the plan back first) |
+| **Create automation** | If/then automations: "when I turn off the lamp after 10 pm, lock the front door and tell me goodnight", "if the front door is unlocked for 15 minutes, tell me". Accepts what small models produce (lists or JSON text, missing trigger types, "for" written as a condition, guessed entity IDs) and fixes it or explains what's wrong |
+| **Remember / Forget / Recall** | Long-term memory (needs `emma-memory`, see the main README) |
+| **Answer Claude Code** | Passes your answer back to a Claude Code session that asked you a question |
 
 Messages go through the bot's [Home Assistant messages](../../README.md#messages-from-home-assistant).
 
@@ -34,6 +36,28 @@ Messages go through the bot's [Home Assistant messages](../../README.md#messages
 
 A model with more room helps: these tools make the prompt longer, so give the agent a context of 16k tokens.
 
+## Memory
+
+Add the memory parts of [`configuration.yaml`](configuration.yaml) (a REST sensor that reads the memory every
+minute, and two REST commands), then build the agent's instructions around it:
+
+```
+{% set m = 'sensor.emma_memory' %}{{ state_attr(m, 'soul') or 'You are Emma, the assistant for this home.' }}
+... your usual instructions ...
+- Memory: what you know about Sam and your notes (below) are your own memory. Use them naturally. When Sam mentions
+  something worth knowing later, call Remember. Use Forget when a fact is wrong, Recall for past conversations.
+
+What you know about Sam:
+{{ state_attr(m, 'user') or '(nothing yet)' }}
+
+Your own notes:
+{{ state_attr(m, 'memory') or '(nothing yet)' }}
+{% if state_attr(m, 'context') %}
+What's been said recently:
+{{ state_attr(m, 'context') }}
+{% endif %}
+```
+
 ## Claude Code (or anything else) can message you
 
 [`claude-code-automation.yaml`](claude-code-automation.yaml) is a webhook automation: anything that POSTs to
@@ -45,6 +69,12 @@ A model with more room helps: these tools make the prompt longer, so give the ag
 > Here's what it said: All tests pass and the fix is pushed.
 
 Use a long random webhook ID: anyone who has it can send you messages (and nothing else).
+
+**Questions and answers.** A POST with `kind=question` and a `reply_id` (32 random hex characters) is shown with
+"just reply to this message". Swipe-reply in Element (the bot recognises the reply), or just tell the assistant
+your answer (its *Answer Claude Code* tool). [`relay_write.py`](relay_write.py) then saves the answer as
+`/config/www/emma-relay/<reply_id>.json`, which the asker fetches from `https://<home assistant>/local/emma-relay/<reply_id>.json`.
+The address is unguessable and files are deleted after a week.
 
 [`notify-emma-SKILL.md`](notify-emma-SKILL.md) is a Claude Code skill that uses it whenever you say "let me
 know when it's done". Put your webhook URL in it, save it as `~/.claude/skills/notify-emma/SKILL.md`, or

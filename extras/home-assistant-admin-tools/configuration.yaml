@@ -24,3 +24,31 @@ rest_command:
 
 # secrets.yaml (an administrator's long-lived access token):
 #   emma_self_auth: "Bearer eyJ..."
+
+# --- Memory (emma-memory on the box running the bot; replace GPU-BOX with its address) ---
+  emma_memory_post:          # (add under rest_command: above)
+    url: "http://GPU-BOX:8890/{{ path }}"
+    method: post
+    content_type: application/json
+    payload: "{{ body }}"
+    timeout: 20
+  emma_memory_get:
+    url: "http://GPU-BOX:8890/{{ path }}"
+    method: get
+    timeout: 20
+
+rest:
+  - resource: http://GPU-BOX:8890/context
+    scan_interval: 60
+    timeout: 10
+    sensor:
+      - name: Emma memory
+        unique_id: emma_memory
+        value_template: "{{ value_json.updated }}"
+        json_attributes: [soul, user, memory, context, days_together]
+
+# --- Answering questions from Claude Code (copy relay_write.py to /config/emma_tools/) ---
+shell_command:
+  emma_relay_write: python3 /config/emma_tools/relay_write.py "{{ reply_id }}" "{{ answer }}"
+# Also create two Text helpers: "Claude pending reply" (max 100) and "Claude pending question" (max 255),
+# and make sure /config/www exists (restart Home Assistant once after creating it).

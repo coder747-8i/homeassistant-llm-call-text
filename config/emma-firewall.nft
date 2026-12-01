@@ -6,6 +6,6 @@ table inet emma {
   chain input {
     type filter hook input priority 0; policy accept;
     iifname { "lo", "tailscale0" } accept
-    tcp dport { 10300, 10310, 11434, 8888, 8880 } drop
+    tcp dport { 10300, 10310, 11434, 8888, 8880, 8890 } drop
   }
 }

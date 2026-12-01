@@ -130,3 +130,22 @@ def test_fill_greeting():
     assert fill_greeting("Hello, {owner}.", "Emma", "Sam") == "Hello, Sam."
     assert fill_greeting("Hello, {owner}.", "Emma", "") == "Hello."
     assert fill_greeting("Hi, it's {name}.", "Emma", "Sam") == "Hi, it's Emma."
+
+
+def test_memory_store(tmp_path):
+    from emma_call.config import MemoryConfig
+    from emma_call.memory import MemoryStore
+
+    store = MemoryStore(MemoryConfig(dir=str(tmp_path)), "Emma", "Sam")
+    store.seed()
+    assert store.add_bullets("USER.md", ["Flies a 1946 Cessna 120"]) == ["Flies a 1946 Cessna 120"]
+    assert store.add_bullets("USER.md", ["flies a 1946 cessna 120"]) == []  # duplicate
+    assert store.add_bullets("MEMORY.md", ["Sam flies a 1946 Cessna 120"]) == []  # already in USER.md
+    store.append_log("user", "Turn off the lamp", "text")
+    store.append_log("assistant", "Done.", "text")
+    ctx = store.context()
+    assert "Cessna" in ctx["user"] and "Turn off the lamp" in ctx["context"]
+    assert store.search("lamp")[0]["text"].startswith("Sam:")
+    assert store.remove_bullets("USER.md", ["cessna 120"]) == ["Flies a 1946 Cessna 120"]
+    store.add_growth("Shorter answers in the morning")
+    assert "Shorter answers" in store.read("SOUL.md")
