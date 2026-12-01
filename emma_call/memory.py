@@ -11,7 +11,7 @@
 
 Home Assistant reads GET /context every minute and puts it in the agent's instructions, so the
 assistant always "knows" you. The bot logs every exchange with POST /log. Every night the local
-model reads the day's conversations and updates USER.md, MEMORY.md, the journal and SOUL.md's
+model reads the day's conversations, your calendars and to-do lists, and updates USER.md, MEMORY.md, the journal and SOUL.md's
 "How I've grown", then clears CONTEXT.md so the model's context never fills up.
 """
 
@@ -329,17 +329,85 @@ class Thinker:
             return json.loads(m.group(0)) if m else {}
 
 
+class HomeReader:
+    """Reads calendars and to-do lists from Home Assistant, so the nightly reflection learns from them too."""
+
+    def __init__(self, url: str, token: str, http: aiohttp.ClientSession) -> None:
+        self.url = url.rstrip("/")
+        self.headers = {"Authorization": f"Bearer {token}"}
+        self.http = http
+
+    async def _get(self, path: str):
+        async with self.http.get(f"{self.url}/api/{path}", headers=self.headers,
+                                 timeout=aiohttp.ClientTimeout(total=20)) as r:
+            r.raise_for_status()
+            return await r.json()
+
+    async def calendar(self, day: date, ahead: int = 7) -> str:
+        """Events from the day before `day` to `ahead` days after it, one line each."""
+        start = datetime.combine(day - timedelta(days=1), datetime.min.time()).astimezone()
+        end = datetime.combine(day + timedelta(days=ahead + 1), datetime.min.time()).astimezone()
+        lines = []
+        for cal in await self._get("calendars"):
+            events = await self._get(f"calendars/{cal['entity_id']}?start={start.isoformat()}&end={end.isoformat()}")
+            for ev in events:
+                when = ev.get("start", {})
+                if "dateTime" in when:
+                    t = datetime.fromisoformat(when["dateTime"])
+                    stamp = f"{t:%a %b %-d %-I:%M %p}"
+                else:
+                    stamp = f"{date.fromisoformat(when.get('date', '1970-01-01')):%a %b %-d} (all day)"
+                extra = "; ".join(x for x in (ev.get("location"), ev.get("description")) if x)
+                lines.append(f"{stamp}: {ev.get('summary', '')}" + (f" ({extra[:120]})" if extra else "")
+                             + (f" [{cal['name']}]" if cal.get("name") else ""))
+        return "\n".join(sorted(set(lines)))
+
+    async def tasks(self) -> str:
+        states = await self._get("states")
+        lists = [st["entity_id"] for st in states if st["entity_id"].startswith("todo.")]
+        if not lists:
+            return ""
+        async with self.http.post(f"{self.url}/api/services/todo/get_items?return_response", headers=self.headers,
+                                  json={"entity_id": lists, "status": "needs_action"},
+                                  timeout=aiohttp.ClientTimeout(total=20)) as r:
+            r.raise_for_status()
+            data = (await r.json()).get("service_response", {})
+        names = {st["entity_id"]: st["attributes"].get("friendly_name", st["entity_id"]) for st in states}
+        lines = []
+        for ent, body in data.items():
+            for item in body.get("items", []):
+                due = f" (due {item['due']})" if item.get("due") else ""
+                lines.append(f"{names.get(ent, ent)}: {item.get('summary', '')}{due}")
+        return "\n".join(lines[:60])
+
+    async def digest(self, day: date) -> str:
+        parts = []
+        try:
+            cal = await self.calendar(day)
+            if cal:
+                parts.append(f"Calendar (yesterday to a week ahead):\n{cal}")
+        except Exception as err:
+            log.warning("could not read calendars: %s", err)
+        try:
+            todo = await self.tasks()
+            if todo:
+                parts.append(f"Open tasks and lists:\n{todo}")
+        except Exception as err:
+            log.warning("could not read to-do lists: %s", err)
+        return "\n\n".join(parts)
+
+
 def _strs(value) -> list[str]:
     if isinstance(value, str):
         value = [value]
     return [str(v).strip() for v in (value or []) if str(v).strip()]
 
 
-async def reflect_day(store: MemoryStore, thinker: Thinker, day: date) -> dict:
-    """Read one day's conversations and update the long-term files."""
+async def reflect_day(store: MemoryStore, thinker: Thinker, day: date, home: str = "") -> dict:
+    """Read one day's conversations (plus calendar and tasks) and update the long-term files."""
     talk = store.transcript(day)
-    if not talk.strip():
-        return {"day": day.isoformat(), "skipped": "no conversations"}
+    if not talk.strip() and not home.strip():
+        return {"day": day.isoformat(), "skipped": "no conversations, events or tasks"}
     name, owner = store.name, store.owner
     system = (
         f"You are the memory of {name}, the home assistant and personal assistant of {owner}. "
@@ -359,12 +427,16 @@ async def reflect_day(store: MemoryStore, thinker: Thinker, day: date) -> dict:
         f'"growth": one sentence on how {name} should talk or act differently from now on, based on how '
         f"{owner} reacted (for example: shorter answers, more humour, stop asking for confirmation). "
         "Empty string if nothing.\n"
-        "Only use what is actually in the conversations. Never invent facts."
+        f"Also learn from {owner}'s calendar and tasks: what they say about his life, interests, routines "
+        "and people (an event 'go flying in the Cessna' means he flies). Only call something a routine or regular when it really repeats (several times in the calendar or conversations); a single event is just a dated note. No guessing about how often things happen. Add upcoming "
+        "events worth following up as dated notes, but don't copy the whole calendar.\n"
+        "Only use what is actually in the conversations, calendar and tasks. Never invent facts."
     )
     user = (
         f"Known facts about {owner}:\n" + ("\n".join(f"- {b}" for b in store.bullets("USER.md")) or "(none)")
         + f"\n\nExisting notes:\n" + ("\n".join(f"- {b}" for b in store.bullets("MEMORY.md")) or "(none)")
-        + f"\n\nConversations:\n{talk}"
+        + f"\n\nConversations:\n{talk or '(none that day)'}"
+        + (f"\n\n{home}" if home else "")
     )
     out = await thinker.json(system, user)
     result = {"day": day.isoformat()}
@@ -404,7 +476,8 @@ async def consolidate(store: MemoryStore, thinker: Thinker, fname: str, limit: i
         log.info("%s consolidated: %d -> %d notes", fname, len(items), len(merged))
 
 
-async def reflect(store: MemoryStore, thinker: Thinker, last_day: date) -> list[dict]:
+async def reflect(store: MemoryStore, thinker: Thinker, last_day: date,
+                  reader: "HomeReader | None" = None) -> list[dict]:
     """Reflect on every logged day up to last_day not yet reflected on, then clear CONTEXT.md.
 
     At night last_day is yesterday; run by hand (POST /reflect) it includes today.
@@ -413,12 +486,15 @@ async def reflect(store: MemoryStore, thinker: Thinker, last_day: date) -> list[
     done = state.get("last_reflected", "")
     days = sorted(date.fromisoformat(p.stem) for p in (store.dir / "logs").glob("*.jsonl"))
     todo = [d for d in days if d.isoformat() > done and d <= last_day]
+    if reader is not None and last_day.isoformat() > done and last_day not in todo:
+        todo.append(last_day)  # learn from the calendar and tasks even on days without conversations
     results = []
     if todo:
         store.snapshot(datetime.now().strftime("%Y-%m-%d_%H%M"))
     for day in todo:
         try:
-            results.append(await reflect_day(store, thinker, day))
+            home = await reader.digest(day) if reader is not None and day == todo[-1] else ""
+            results.append(await reflect_day(store, thinker, day, home))
         except Exception as err:
             log.error("reflection on %s failed: %s", day, err)
             results.append({"day": day.isoformat(), "error": str(err)})
@@ -435,13 +511,13 @@ async def reflect(store: MemoryStore, thinker: Thinker, last_day: date) -> list[
     return results
 
 
-async def nightly(store: MemoryStore, thinker: Thinker) -> None:
+async def nightly(store: MemoryStore, thinker: Thinker, reader: "HomeReader | None" = None) -> None:
     hh, mm = (int(x) for x in store.cfg.reflect_at.split(":"))
     await asyncio.sleep(90)
     yesterday = lambda: date.today() - timedelta(days=1)  # noqa: E731
     if store.state().get("last_reflected", "") < yesterday().isoformat():
         try:  # catch up after downtime
-            await reflect(store, thinker, yesterday())
+            await reflect(store, thinker, yesterday(), reader)
         except Exception as err:
             log.error("catch-up reflection failed: %s", err)
     while True:
@@ -451,13 +527,13 @@ async def nightly(store: MemoryStore, thinker: Thinker) -> None:
             nxt += timedelta(days=1)
         await asyncio.sleep((nxt - now).total_seconds())
         try:
-            await reflect(store, thinker, yesterday())
+            await reflect(store, thinker, yesterday(), reader)
         except Exception as err:
             log.error("nightly reflection failed: %s", err)
 
 
 # ---------- HTTP API ----------
-def make_app(store: MemoryStore, thinker: Thinker) -> web.Application:
+def make_app(store: MemoryStore, thinker: Thinker, reader: "HomeReader | None" = None) -> web.Application:
     routes = web.RouteTableDef()
 
     @routes.get("/health")
@@ -503,7 +579,7 @@ def make_app(store: MemoryStore, thinker: Thinker) -> web.Application:
 
     @routes.post("/reflect")
     async def reflect_now(_: web.Request) -> web.Response:
-        return web.json_response({"results": await reflect(store, thinker, date.today())})
+        return web.json_response({"results": await reflect(store, thinker, date.today(), reader)})
 
     app = web.Application(client_max_size=2 * 1024 * 1024)
     app.add_routes(routes)
@@ -516,9 +592,11 @@ async def serve(cfg: Config) -> None:
     store.seed()
     async with aiohttp.ClientSession() as http:
         thinker = Thinker(mc, http)
-        app = make_app(store, thinker)
+        ha = cfg.home_assistant
+        reader = HomeReader(ha.url, ha.token, http) if mc.read_home and ha.url and ha.token else None
+        app = make_app(store, thinker, reader)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, mc.listen_host, mc.port).start()
         log.info("memory at %s, listening on %s:%d, reflecting nightly at %s", store.dir, mc.listen_host, mc.port, mc.reflect_at)
-        await nightly(store, thinker)
+        await nightly(store, thinker, reader)

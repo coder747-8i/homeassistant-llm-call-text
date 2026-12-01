@@ -110,6 +110,8 @@ class MemoryConfig:
     model: str = ""
     num_ctx: int = 16384
     reflect_at: str = "03:30"
+    # Also learn from Home Assistant's calendars and to-do lists at night.
+    read_home: bool = True
     # Size limits (characters) of what goes into the assistant's instructions.
     soul_chars: int = 2500
     user_chars: int = 2500
