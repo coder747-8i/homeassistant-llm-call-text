@@ -122,3 +122,11 @@ def test_websocket_url():
 
     assert websocket_url("https://ha.example.org/") == "wss://ha.example.org/api/websocket"
     assert websocket_url("http://10.0.0.2:8123") == "ws://10.0.0.2:8123/api/websocket"
+
+
+def test_fill_greeting():
+    from emma_call.config import fill_greeting
+
+    assert fill_greeting("Hello, {owner}.", "Emma", "Sam") == "Hello, Sam."
+    assert fill_greeting("Hello, {owner}.", "Emma", "") == "Hello."
+    assert fill_greeting("Hi, it's {name}.", "Emma", "Sam") == "Hi, it's Emma."

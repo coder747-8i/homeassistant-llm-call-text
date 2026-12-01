@@ -60,7 +60,8 @@ class KokoroConfig:
 class CallConfig:
     # Answer Element Call voice calls.
     enabled: bool = True
-    greeting: str = "Hi, it's Emma. What can I do for you?"
+    # Said when the bot answers a call. {owner} = text.owner_name, {name} = the assistant's name.
+    greeting: str = "Hello, {owner}."
     goodbye_on_error: str = "Sorry, I can't reach Home Assistant right now."
     # Silero VAD: speech probability needed to count a 32 ms chunk as speech.
     vad_threshold: float = 0.5
@@ -91,6 +92,14 @@ class TextConfig:
     stranger_reply: str = (
         "Hi, I'm {name}, an AI assistant for {owner}. I'm private, so I can't talk to you. Sorry!"
     )
+
+
+def fill_greeting(template: str, name: str, owner: str) -> str:
+    """'Hello, {owner}.' -> 'Hello, Sam.' (or just 'Hello.' when there's no owner name)."""
+    text = template.replace("{name}", name).replace("{owner}", owner or "")
+    for gap in (", .", ",.", " .", ", !", " !", ", ?"):
+        text = text.replace(gap, gap[-1])
+    return " ".join(text.split())
 
 
 @dataclass

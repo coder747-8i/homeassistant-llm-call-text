@@ -92,6 +92,9 @@ Home Assistant administrator. Change the event name with `home_assistant.message
 tool, a task tool with due dates, and a morning message when tasks are due.
 [`extras/home-assistant-timers`](extras/home-assistant-timers) adds timers that work from chat and calls
 and message you when they finish (Home Assistant's own timers only work on voice devices).
+[`extras/home-assistant-admin-tools`](extras/home-assistant-admin-tools) gives it the run of Home Assistant
+(home summary, control anything, one-time and repeating scheduled actions, managing automations) and a
+webhook so Claude Code can message you through the bot when it finishes something.
 
 ## Optional: let it read your logs
 

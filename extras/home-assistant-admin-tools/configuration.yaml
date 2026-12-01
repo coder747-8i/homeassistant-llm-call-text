@@ -1,0 +1,26 @@
+# Add to configuration.yaml, then restart Home Assistant.
+# The scripts create, change and delete automations through Home Assistant's own API.
+rest_command:
+  emma_ha_get:
+    url: "http://127.0.0.1:8123/api/{{ path }}"
+    method: get
+    headers:
+      authorization: !secret emma_self_auth
+    timeout: 20
+  emma_ha_post:
+    url: "http://127.0.0.1:8123/api/{{ path }}"
+    method: post
+    headers:
+      authorization: !secret emma_self_auth
+    content_type: application/json
+    payload: "{{ body }}"
+    timeout: 20
+  emma_ha_delete:
+    url: "http://127.0.0.1:8123/api/{{ path }}"
+    method: delete
+    headers:
+      authorization: !secret emma_self_auth
+    timeout: 20
+
+# secrets.yaml (an administrator's long-lived access token):
+#   emma_self_auth: "Bearer eyJ..."

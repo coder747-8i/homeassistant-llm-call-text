@@ -53,7 +53,8 @@ text:
 
 call:
   enabled: true
-  greeting: "Hi, it's Emma. What can I do for you?"
+  # {owner} = text.owner_name, {name} = the assistant's name
+  greeting: "Hello, {owner}."
   # How long you must pause before Emma answers. Lower = snappier, but she may
   # cut in when you pause mid-sentence.
   end_silence_ms: 700

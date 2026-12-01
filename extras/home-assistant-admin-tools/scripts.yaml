@@ -1,0 +1,690 @@
+# Emma's admin tools. Replace YOUR_ADMIN_USER_ID (Settings > People > Users, open a user, the ID in the address).
+home_summary:
+  alias: Home summary
+  icon: mdi:home-analytics
+  mode: parallel
+  description: 'Gives a full status report of the home: who is home, locks, open doors, lights and switches that are on, motion,
+    thermostat, temperatures, weather, TVs and what they are playing, problems and low batteries, timers and tasks due today.
+    Use it whenever the user asks for a summary, status, overview or ''what''s going on at home''.'
+  fields: {}
+  sequence:
+  - action: todo.get_items
+    target:
+      entity_id: todo.tasks
+    data:
+      status: needs_action
+    response_variable: tasks
+    continue_on_error: true
+  - variables:
+      result:
+        summary: |-
+          {% set ns = namespace(l=[]) -%}
+          {%- for s in states.person %}{% set ns.l = ns.l + [s.name ~ ' is ' ~ ('home' if s.state == 'home' else 'away')] %}{% endfor -%}
+          {%- for s in states.lock %}{% set ns.l = ns.l + [s.name ~ ' is ' ~ s.state] %}{% endfor -%}
+          {%- set open = states.binary_sensor | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'in', ['door', 'garage_door', 'window', 'opening']) | selectattr('state', 'eq', 'on') | map(attribute='name') | map('replace', ' Current status of the door', '') | list -%}
+          {%- set ns.l = ns.l + [('Open right now: ' ~ open | join(', ')) if open else 'All doors and windows are closed'] -%}
+          {%- set on = (states.light | selectattr('state', 'eq', 'on') | map(attribute='name') | list) + (states.switch | selectattr('state', 'eq', 'on') | rejectattr('name', 'search', '(?i)mute|airplay|enable|disable') | map(attribute='name') | list) + (states.fan | selectattr('state', 'eq', 'on') | map(attribute='name') | list) -%}
+          {%- set ns.l = ns.l + [('On: ' ~ on | join(', ')) if on else 'All lights are off'] -%}
+          {%- set motion = states.binary_sensor | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'eq', 'motion') | selectattr('state', 'eq', 'on') | map(attribute='name') | map('replace', ' Motion', '') | list -%}
+          {%- set ns.l = ns.l + [('Motion right now in: ' ~ motion | join(', ')) if motion else 'No motion anywhere right now'] -%}
+          {%- for s in states.climate %}{% set ns.l = ns.l + [s.name ~ ' thermostat is ' ~ s.state ~ (', set to ' ~ s.attributes.temperature if s.attributes.temperature is not none and s.state != 'off' else '') ~ (', currently ' ~ s.attributes.hvac_action if s.attributes.hvac_action is defined and s.attributes.hvac_action else '')] %}{% endfor -%}
+          {%- set temps = states.sensor | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'eq', 'temperature') | rejectattr('state', 'in', ['unknown', 'unavailable']) | list -%}
+          {%- if temps %}{% set nt = namespace(l=[]) %}{% for t in temps %}{% set nt.l = nt.l + [t.name | replace(' Current Temperature', '') | replace(' Temperature', '') ~ ' ' ~ t.state | float | round | int] %}{% endfor %}{% set ns.l = ns.l + ['Inside temperatures: ' ~ nt.l | join(', ')] %}{% endif -%}
+          {%- set hum = states.sensor | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'eq', 'humidity') | rejectattr('state', 'in', ['unknown', 'unavailable']) | map(attribute='state') | map('float') | list -%}
+          {%- if hum %}{% set ns.l = ns.l + ['Inside humidity ' ~ (hum | sum / hum | length) | round | int ~ ' percent'] %}{% endif -%}
+          {%- for s in states.weather %}{% set ns.l = ns.l + ['Outside: ' ~ s.state | replace('partlycloudy', 'partly cloudy') | replace('clear-night', 'clear') ~ ', ' ~ s.attributes.temperature ~ ' degrees'] %}{% endfor -%}
+          {%- for s in states.media_player if s.state in ['playing', 'paused', 'on', 'buffering'] %}{% set a = s.attributes %}{% set ns.l = ns.l + [s.name ~ ' is ' ~ s.state ~ ((' on ' ~ a.app_name) if a.app_name is defined and a.app_name else (' on ' ~ a.source if a.source is defined and a.source else '')) ~ ((': ' ~ a.media_title ~ ((' by ' ~ a.media_artist) if a.media_artist is defined and a.media_artist else '') ~ ((' (' ~ a.media_series_title ~ ')') if a.media_series_title is defined and a.media_series_title else '')) if a.media_title is defined and a.media_title else '')] %}{% endfor -%}
+          {%- set probs = states.binary_sensor | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'in', ['problem', 'safety', 'smoke', 'gas', 'moisture', 'carbon_monoxide', 'tamper']) | selectattr('state', 'eq', 'on') | map(attribute='name') | list -%}
+          {%- set phones = integration_entities('mobile_app') -%}
+          {%- set nb = namespace(l=[]) -%}{%- for s in states.sensor if s.attributes.device_class is defined and s.attributes.device_class == 'battery' and s.entity_id not in phones and s.state | is_number and s.state | float < 20 %}{% set nb.l = nb.l + [s.name ~ ' battery is low'] %}{% endfor -%}
+          {%- set probs = probs + nb.l -%}
+          {%- set ns.l = ns.l + [('Problems: ' ~ probs | join(', ')) if probs else 'No problems reported'] -%}
+          {%- set t = ['timer.emma_timer_1', 'timer.emma_timer_2', 'timer.emma_timer_3'] | reject('is_state', 'idle') | list -%}
+          {%- if t %}{% set ns.l = ns.l + [t | length ~ ' timer(s) running'] %}{% endif -%}
+          {%- set due = tasks['todo.tasks']['items'] | selectattr('due', 'defined') | selectattr('due', 'search', '^' ~ now().date() | string) | map(attribute='summary') | list if tasks is defined and 'todo.tasks' in tasks else [] -%}
+          {%- if due %}{% set ns.l = ns.l + ['Tasks due today: ' ~ due | join(', ')] %}{% endif -%}
+          {{ ns.l }}
+  - stop: done
+    response_variable: result
+find_devices:
+  alias: Find devices
+  icon: mdi:magnify
+  mode: parallel
+  description: Searches ALL devices and sensors in Home Assistant (not only the usual ones) by words and/or type, and returns
+    their entity IDs, names, current states and rooms. Use it to look anything up, or to find the entity_id before using Control
+    anything or Schedule action.
+  fields:
+    query:
+      description: Words to look for, e.g. 'lamp', 'front door', 'battery', 'tv'. Leave empty to list a whole type.
+      required: false
+      selector:
+        text: {}
+    domain:
+      description: 'Optional type: light, switch, lock, sensor, binary_sensor, media_player, climate, cover, fan, automation,
+        script, scene, person, device_tracker...'
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      result:
+        matches: |-
+          {% set words = (query | default('') | lower).split() -%}
+          {%- set dom = (domain | default('') | lower | trim) -%}
+          {%- set ns = namespace(r=[]) -%}
+          {%- for s in states if (not dom or s.domain == dom) and s.domain not in ['tts', 'stt', 'conversation', 'wake_word', 'update', 'event', 'image', 'ai_task'] -%}
+          {%- set hay = (s.entity_id ~ ' ' ~ s.name ~ ' ' ~ (area_name(s.entity_id) or '')) | lower -%}
+          {%- if words | reject('in', hay) | list | length == 0 and ns.r | length < 25 -%}
+          {%- set ns.r = ns.r + [{'entity_id': s.entity_id, 'name': s.name, 'state': s.state ~ ((' ' ~ s.attributes.unit_of_measurement) if s.attributes.unit_of_measurement is defined else ''), 'area': area_name(s.entity_id) or ''}] -%}
+          {%- endif -%}{%- endfor -%}{{ ns.r }}
+  - stop: done
+    response_variable: result
+emma_do_action:
+  alias: Control anything
+  icon: mdi:remote
+  mode: parallel
+  description: 'Runs ANY Home Assistant action on any device, right now. Examples: action switch.turn_off with entity_id switch.bedroom_lamp;
+    action media_player.media_pause; action climate.set_temperature with data {"temperature": 72}; action lock.lock. Find
+    the entity_id with Find devices first. For locks, alarms and garage doors only act when clearly asked.'
+  fields:
+    action:
+      description: The action as domain.action, e.g. light.turn_on, switch.toggle, media_player.volume_set, scene.turn_on
+      required: true
+      example: switch.turn_off
+      selector:
+        text: {}
+    entity_id:
+      description: The entity_id(s) to act on, comma separated. Leave empty for actions without a target.
+      required: false
+      example: switch.bedroom_lamp
+      selector:
+        text: {}
+    data:
+      description: 'Optional extra settings as JSON, e.g. {"brightness_pct": 50} or {"volume_level": 0.3}'
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      act: '{{ action | lower | trim }}'
+      res: |-
+        {%- set ns = namespace(r=[], bad=[]) -%}
+        {%- for i in (entity_id | default('')).replace(' ', '').lower().split(',') if i -%}
+        {%- if expand(i) | length -%}{% set ns.r = ns.r + [i] %}
+        {%- else -%}{%- set d = i.split('.')[0] -%}{%- set w = i.split('.')[-1].replace('_', ' ') -%}
+        {%- set c = (states[d] | list if d else []) | selectattr('name', 'search', '(?i)' ~ w) | map(attribute='entity_id') | list -%}
+        {%- if c | length == 1 %}{% set ns.r = ns.r + c %}{% else %}{% set ns.bad = ns.bad + [i] %}{% endif -%}
+        {%- endif -%}{%- endfor -%}{{ {'ids': ns.r, 'bad': ns.bad} }}
+  - if:
+    - condition: template
+      value_template: '{{ res.bad | length > 0 }}'
+    then:
+    - variables:
+        result: '{{ {''error'': ''Unknown device '' ~ res.bad | join('', '') ~ ''. Use Find devices to get the exact entity_id,
+          then try again.''} }}'
+    - stop: bad id
+      response_variable: result
+  - variables:
+      ids: '{{ res.ids }}'
+  - if:
+    - condition: template
+      value_template: '{{ act in ["homeassistant.stop", "homeassistant.restart", "homeassistant.reload_all", "homeassistant.reload_core_config"]
+        or act.split(''.'')[0] in ["hassio", "backup", "recorder", "rest_command", "shell_command", "pyscript", "python_script"]
+        }}'
+    then:
+    - variables:
+        result:
+          error: That action isn't allowed from a conversation.
+    - stop: denied
+      response_variable: result
+  - if:
+    - condition: template
+      value_template: '{{ ids | length > 0 }}'
+    then:
+    - action: '{{ act }}'
+      target:
+        entity_id: '{{ ids }}'
+      data: '{{ (data | from_json) if (data | default('''') | trim) else {} }}'
+      continue_on_error: true
+    else:
+    - action: '{{ act }}'
+      data: '{{ (data | from_json) if (data | default('''') | trim) else {} }}'
+      continue_on_error: true
+  - delay:
+      seconds: 2
+  - variables:
+      result:
+        ran: '{{ act }}'
+        now: '{% set nn = namespace(r=[]) %}{% for i in ids %}{% set nn.r = nn.r + [state_attr(i, ''friendly_name'') ~ '':
+          '' ~ states(i)] %}{% endfor %}{{ nn.r }}'
+  - stop: done
+    response_variable: result
+schedule_action:
+  alias: Schedule action
+  icon: mdi:calendar-clock
+  mode: queued
+  description: 'Makes an automation that does something at a set time: once (default, it deletes itself afterwards and always
+    messages the user when done) or repeating (daily, weekdays, weekends, or days like ''mon,wed,fri''). Use it for ''at 10
+    pm turn off the lamp'', ''in 20 minutes turn off the TV'', ''every day at 7 am turn on the lamp''. Find the entity_id
+    with Find devices first. For a repeating one, ask the user first whether they want a message every time it runs, and pass
+    notify.'
+  fields:
+    action:
+      description: The action, e.g. switch.turn_off, light.turn_on, media_player.turn_off
+      required: true
+      example: switch.turn_off
+      selector:
+        text: {}
+    entity_id:
+      description: The entity_id(s), comma separated
+      required: true
+      example: switch.bedroom_lamp
+      selector:
+        text: {}
+    data:
+      description: Optional extra settings as JSON
+      required: false
+      selector:
+        text: {}
+    what:
+      description: Short description in plain words, e.g. turn off the lamp
+      required: false
+      example: turn off the lamp
+      selector:
+        text: {}
+    time:
+      description: Time as HH:MM in 24-hour time, e.g. 22:00 for 10 pm. Leave out when using in_minutes.
+      required: false
+      example: '22:00'
+      selector:
+        text: {}
+    date:
+      description: Optional date YYYY-MM-DD for a one-time action on a later day (from the date list).
+      required: false
+      selector:
+        text: {}
+    in_minutes:
+      description: 'Instead of a time: run this many minutes from now'
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10080
+          mode: box
+    repeat:
+      description: once (default), daily, weekdays, weekends, or days like mon,wed,fri
+      required: false
+      example: once
+      selector:
+        text: {}
+    notify:
+      description: 'For repeating ones: message the user every time it runs (ask them first). One-time actions always message.'
+      required: false
+      selector:
+        boolean: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      rep: '{{ (repeat | default(''once'') | lower | trim) or ''once'' }}'
+      res: |-
+        {%- set ns = namespace(r=[], bad=[]) -%}
+        {%- for i in (entity_id | default('')).replace(' ', '').lower().split(',') if i -%}
+        {%- if expand(i) | length -%}{% set ns.r = ns.r + [i] %}
+        {%- else -%}{%- set d = i.split('.')[0] -%}{%- set w = i.split('.')[-1].replace('_', ' ') -%}
+        {%- set c = (states[d] | list if d else []) | selectattr('name', 'search', '(?i)' ~ w) | map(attribute='entity_id') | list -%}
+        {%- if c | length == 1 %}{% set ns.r = ns.r + c %}{% else %}{% set ns.bad = ns.bad + [i] %}{% endif -%}
+        {%- endif -%}{%- endfor -%}{{ {'ids': ns.r, 'bad': ns.bad} }}
+  - if:
+    - condition: template
+      value_template: '{{ res.bad | length > 0 }}'
+    then:
+    - variables:
+        result: '{{ {''error'': ''Unknown device '' ~ res.bad | join('', '') ~ ''. Use Find devices to get the exact entity_id,
+          then try again.''} }}'
+    - stop: bad id
+      response_variable: result
+  - variables:
+      entity_id: '{{ res.ids | join('','') }}'
+      what: '{{ (what | default('''') | trim) or (action.split(''.'')[-1].replace(''_'', '' '') ~ '' '' ~ (res.ids | map(''state_attr'',
+        ''friendly_name'') | join('' and ''))) }}'
+  - if:
+    - condition: template
+      value_template: '{{ not (time | default('''') | trim) and (in_minutes | default(0) | float(0)) <= 0 }}'
+    then:
+    - variables:
+        result:
+          error: 'Nothing scheduled: give a time or in_minutes.'
+    - stop: no time
+      response_variable: result
+  - variables:
+      when: |-
+        {%- if in_minutes | default(0) | float(0) > 0 -%}{{ (now() + timedelta(minutes=in_minutes | float)).isoformat() }}
+        {%- else -%}{%- set d = (date | default('') | trim) or now().date() | string -%}
+        {%- set dt = as_local(as_datetime(d ~ ' ' ~ (time | default('') | trim))) -%}
+        {%- if not (date | default('') | trim) and dt < now() and rep == 'once' %}{% set dt = dt + timedelta(days=1) %}{% endif -%}{{ dt.isoformat() }}{%- endif -%}
+      days: |-
+        {%- set m = {'mon': 'mon', 'tue': 'tue', 'wed': 'wed', 'thu': 'thu', 'fri': 'fri', 'sat': 'sat', 'sun': 'sun'} -%}
+        {%- if rep in ['once', 'daily', 'every day', 'everyday'] %}{{ [] }}{% elif rep == 'weekdays' %}{{ ['mon', 'tue', 'wed', 'thu', 'fri'] }}{% elif rep == 'weekends' %}{{ ['sat', 'sun'] }}
+        {%- else %}{{ rep.replace(' ', '').split(',') | map('truncate', 3, true, '') | select('in', m) | list }}{% endif -%}
+      once: '{{ rep == ''once'' }}'
+  - if:
+    - condition: template
+      value_template: '{{ not once and notify is not defined }}'
+    then:
+    - variables:
+        result:
+          error: 'Not created yet. First ask the user: do you want me to message you every time it runs? Then call Schedule
+            action again with notify true or false.'
+    - stop: ask first
+      response_variable: result
+  - variables:
+      aid: emma_{{ now().strftime('%Y%m%d%H%M%S') }}
+      at: '{{ as_datetime(when).strftime(''%H:%M:%S'') }}'
+      nice: '{{ as_datetime(when).strftime(''%-I:%M %p'') }}'
+      day: '{{ as_datetime(when).date() | string }}'
+      replabel: '{{ ''once'' if once else (''every day'' if days | length == 0 else (''weekdays'' if days == [''mon'',''tue'',''wed'',''thu'',''fri'']
+        else (''weekends'' if days == [''sat'',''sun''] else days | join('', '')))) }}'
+      notify_val: '{{ true if once else (notify | default(false) | bool) }}'
+  - variables:
+      cfg: '{{ {''alias'': ''Emma: '' ~ what ~ '' at '' ~ nice ~ ('' on '' ~ as_datetime(when).strftime(''%a %b %-d'') if
+        once else '', '' ~ replabel), ''description'': ''Made by Emma on '' ~ now().strftime(''%b %-d'') ~ ''. '' ~ (''Runs
+        once, messages you, then deletes itself.'' if once else ''Repeats '' ~ replabel ~ ''.''), ''mode'': ''single'', ''triggers'':
+        [{''trigger'': ''time'', ''at'': at}], ''conditions'': ([{''condition'': ''time'', ''weekday'': days}] if days else
+        []), ''actions'': [{''action'': ''script.emma_scheduled_run'', ''data'': {''act'': action, ''entity_id'': entity_id,
+        ''data'': data | default(''''), ''what'': what, ''notify'': notify_val, ''once'': once, ''only_on'': day if once else
+        '''', ''automation_id'': aid}}]} }}'
+  - variables:
+      same: '{{ states.automation | selectattr(''attributes.friendly_name'', ''eq'', cfg.alias) | map(attribute=''attributes.id'')
+        | select(''defined'') | list }}'
+  - variables:
+      aid: '{{ same[0] if same else aid }}'
+      updated: '{{ same | length > 0 }}'
+  - variables:
+      cfg: '{{ dict(cfg, actions=[dict(cfg.actions[0], data=dict(cfg.actions[0].data, automation_id=aid))]) }}'
+  - action: rest_command.emma_ha_post
+    data:
+      path: config/automation/config/{{ aid }}
+      body: '{{ cfg | tojson }}'
+    response_variable: resp
+  - variables:
+      result: '{{ {(''updated'' if updated else ''created''): cfg.alias, ''runs'': (''once at '' ~ nice ~ '' on '' ~ as_datetime(when).strftime(''%A
+        %B %-d'') if once else replabel ~ '' at '' ~ nice), ''message_when_it_runs'': notify_val} if resp.status == 200 else
+        {''error'': ''Home Assistant refused it: '' ~ (resp.content | string)[:300]} }}'
+  - stop: done
+    response_variable: result
+emma_scheduled_run:
+  alias: Emma scheduled run
+  icon: mdi:play-circle-outline
+  mode: parallel
+  description: 'Internal: runs one of Emma''s scheduled actions (called by its automation).'
+  fields:
+    act:
+      description: act
+      required: false
+      selector:
+        text: {}
+    entity_id:
+      description: entity_id
+      required: false
+      selector:
+        text: {}
+    data:
+      description: data
+      required: false
+      selector:
+        text: {}
+    what:
+      description: what
+      required: false
+      selector:
+        text: {}
+    only_on:
+      description: only_on
+      required: false
+      selector:
+        text: {}
+    automation_id:
+      description: automation_id
+      required: false
+      selector:
+        text: {}
+    notify:
+      selector:
+        boolean: {}
+    once:
+      selector:
+        boolean: {}
+  sequence:
+  - variables:
+      ids: '{{ (entity_id | default('''')).replace('' '', '''').split('','') | reject(''eq'', '''') | list }}'
+      today: '{{ now().date() | string }}'
+  - if:
+    - condition: template
+      value_template: '{{ once | bool and only_on and today != only_on }}'
+    then:
+    - if:
+      - condition: template
+        value_template: '{{ today > only_on }}'
+      then:
+      - action: rest_command.emma_ha_delete
+        data:
+          path: config/automation/config/{{ automation_id }}
+    - stop: not today
+  - if:
+    - condition: template
+      value_template: '{{ ids | length > 0 }}'
+    then:
+    - action: '{{ act }}'
+      target:
+        entity_id: '{{ ids }}'
+      data: '{{ (data | from_json) if (data | default('''') | trim) else {} }}'
+      continue_on_error: true
+    else:
+    - action: '{{ act }}'
+      data: '{{ (data | from_json) if (data | default('''') | trim) else {} }}'
+      continue_on_error: true
+  - delay:
+      seconds: 3
+  - if:
+    - condition: template
+      value_template: '{{ notify | bool }}'
+    then:
+    - event: emma_call_message
+      event_data:
+        message: '{{ now().strftime(''%-I:%M %p'') }}: done, as you asked: {{ what }}. {% for i in ids %}{{ state_attr(i,
+          ''friendly_name'') }} is now {{ states(i) }}{{ '', '' if not loop.last else ''.'' }}{% endfor %}{{ '''' if once
+          | bool else '' (This repeats; tell me if you want me to stop telling you.)'' }}'
+  - if:
+    - condition: template
+      value_template: '{{ once | bool }}'
+    then:
+    - action: rest_command.emma_ha_delete
+      data:
+        path: config/automation/config/{{ automation_id }}
+manage_automations:
+  alias: Manage automations
+  icon: mdi:robot-outline
+  mode: queued
+  description: 'Lists, inspects and changes Home Assistant automations, including the ones Emma made. command: list (all automations),
+    details (what one does), turn_off, turn_on, run_now, delete, notify_on / notify_off (whether Emma messages the user each
+    time one of her scheduled actions runs). Give part of the automation''s name for anything but list. Before deleting an
+    automation Emma did not make, ask the user to confirm.'
+  fields:
+    command:
+      description: list, details, turn_off, turn_on, run_now, delete, notify_on or notify_off
+      required: true
+      example: list
+      selector:
+        text: {}
+    name:
+      description: Part of the automation's name, e.g. 'lamp' or 'morning tasks'
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      cmd: '{{ command | lower | trim | replace('' '', ''_'') }}'
+      found: |-
+        {%- set stop = ['the', 'for', 'at', 'on', 'my', 'this', 'that', 'tonight', 'today', 'tomorrow', 'automation', 'automations', 'please', 'one', 'a', 'an', 'to', 'of', 'and', 'pm', 'am', 'emma', 'emma:'] -%}
+        {%- set w = (name | default('') | lower).replace(',', ' ').split() | reject('in', stop) | list -%}
+        {%- set ns = namespace(best=0, r=[]) -%}{%- for s in states.automation -%}
+        {%- set hay = (s.name ~ ' ' ~ s.entity_id) | lower -%}{%- set n = w | select('in', hay) | list | length -%}
+        {%- if n > ns.best %}{% set ns.best = n %}{% set ns.r = [s.entity_id] %}{% elif n == ns.best and n > 0 %}{% set ns.r = ns.r + [s.entity_id] %}{% endif -%}
+        {%- endfor %}{{ ns.r }}
+  - if:
+    - condition: template
+      value_template: '{{ cmd == ''list'' }}'
+    then:
+    - variables:
+        result:
+          automations: |-
+            {%- set ns = namespace(r=[]) -%}{%- for s in states.automation -%}
+            {%- set ns.r = ns.r + [{'name': s.name, 'on': s.state == 'on', 'made_by_emma': (s.attributes.id | default('')) is match('emma_(custom_)?[0-9]'), 'last_ran': (relative_time(s.attributes.last_triggered) ~ ' ago') if s.attributes.last_triggered else 'never'}] -%}
+            {%- endfor %}{{ ns.r }}
+          note: This only lists them; nothing was changed. To delete, turn off or change one, call Manage automations again
+            with that command and its name.
+    - stop: done
+      response_variable: result
+  - if:
+    - condition: template
+      value_template: '{{ found | length != 1 }}'
+    then:
+    - variables:
+        result: '{{ {''error'': (''No automation matches that name.'' if not found else ''Several match; ask which one.''),
+          ''matches'': found | map(''state_attr'', ''friendly_name'') | list} }}'
+    - stop: ambiguous
+      response_variable: result
+  - variables:
+      ent: '{{ found[0] }}'
+      aid: '{{ state_attr(found[0], ''id'') }}'
+      aname: '{{ state_attr(found[0], ''friendly_name'') }}'
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: '{{ cmd in [''turn_off'', ''disable'', ''off''] }}'
+      sequence:
+      - action: automation.turn_off
+        target:
+          entity_id: '{{ ent }}'
+      - variables:
+          result:
+            turned_off: '{{ aname }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ cmd in [''turn_on'', ''enable'', ''on''] }}'
+      sequence:
+      - action: automation.turn_on
+        target:
+          entity_id: '{{ ent }}'
+      - variables:
+          result:
+            turned_on: '{{ aname }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ cmd in [''run_now'', ''run'', ''trigger''] }}'
+      sequence:
+      - action: automation.trigger
+        target:
+          entity_id: '{{ ent }}'
+      - variables:
+          result:
+            ran: '{{ aname }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ cmd == ''delete'' }}'
+      sequence:
+      - action: rest_command.emma_ha_delete
+        data:
+          path: config/automation/config/{{ aid }}
+        response_variable: resp
+      - variables:
+          result: '{{ {''deleted'': aname} if resp.status == 200 else {''error'': ''Could not delete it (it may be defined
+            in YAML by hand).''} }}'
+    - conditions:
+      - condition: template
+        value_template: '{{ cmd in [''details'', ''notify_on'', ''notify_off''] }}'
+      sequence:
+      - action: rest_command.emma_ha_get
+        data:
+          path: config/automation/config/{{ aid }}
+        response_variable: resp
+      - if:
+        - condition: template
+          value_template: '{{ cmd == ''details'' }}'
+        then:
+        - variables:
+            result: '{{ {''name'': aname, ''on'': is_state(ent, ''on''), ''last_ran'': state_attr(ent, ''last_triggered'')
+              | string, ''config'': resp.content} if resp.status == 200 else {''name'': aname, ''on'': is_state(ent, ''on''),
+              ''note'': ''Defined in YAML by hand; no details available.''} }}'
+        else:
+        - if:
+          - condition: template
+            value_template: '{{ resp.status != 200 or not ((aid | string) is match(''emma_[0-9]'')) }}'
+          then:
+          - variables:
+              result:
+                error: Messages can only be switched for actions Emma scheduled.
+          else:
+          - variables:
+              c: '{{ resp.content }}'
+          - variables:
+              newcfg: '{{ dict(c, actions=[dict(c.actions[0], data=dict(c.actions[0].data, notify=(cmd == ''notify_on'')))]
+                + c.actions[1:]) }}'
+          - action: rest_command.emma_ha_post
+            data:
+              path: config/automation/config/{{ aid }}
+              body: '{{ newcfg | tojson }}'
+            response_variable: resp2
+          - variables:
+              result: '{{ {''name'': aname, ''message_each_time'': cmd == ''notify_on''} if resp2.status == 200 else {''error'':
+                ''Could not change it.''} }}'
+    default:
+    - variables:
+        result:
+          error: Unknown command; use list, details, turn_off, turn_on, run_now, delete, notify_on or notify_off.
+  - stop: done
+    response_variable: result
+create_automation:
+  alias: Create automation
+  icon: mdi:robot-happy-outline
+  mode: queued
+  description: 'Creates a Home Assistant automation from triggers, conditions and actions in Home Assistant''s JSON format,
+    for anything that isn''t just ''at a time'' (use Schedule action for those). Example: when motion in the living room after
+    sunset, turn on the lamp: triggers [{"trigger": "state", "entity_id": "binary_sensor.living_room_motion", "to": "on"}],
+    conditions [{"condition": "sun", "after": "sunset"}], actions [{"action": "switch.turn_on", "target": {"entity_id": "switch.bedroom_lamp"}}].
+    Read the plan back to the user in plain words before creating it.'
+  fields:
+    name:
+      description: Short name, e.g. 'Lamp on with living room motion at night'
+      required: true
+      selector:
+        text: {}
+    triggers:
+      description: JSON list of triggers
+      required: true
+      selector:
+        text: {}
+    conditions:
+      description: JSON list of conditions (optional)
+      required: false
+      selector:
+        text: {}
+    actions:
+      description: JSON list of actions
+      required: true
+      selector:
+        text: {}
+    notify:
+      description: Message the user every time it runs
+      required: false
+      selector:
+        boolean: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      aid: emma_custom_{{ now().strftime('%Y%m%d%H%M%S') }}
+      acts: '{{ (actions | from_json) + ([{''event'': ''emma_call_message'', ''event_data'': {''message'': ''Automation ran:
+        '' ~ name ~ ''.''}}] if notify | default(false) | bool else []) }}'
+  - variables:
+      cfg: '{{ {''alias'': ''Emma: '' ~ name, ''description'': ''Made by Emma on '' ~ now().strftime(''%b %-d'') ~ ''.'',
+        ''mode'': ''single'', ''triggers'': triggers | from_json, ''conditions'': (conditions | from_json) if (conditions
+        | default('''') | trim) else [], ''actions'': acts} }}'
+  - action: rest_command.emma_ha_post
+    data:
+      path: config/automation/config/{{ aid }}
+      body: '{{ cfg | tojson }}'
+    response_variable: resp
+  - variables:
+      result: '{{ {''created'': cfg.alias, ''message_each_time'': notify | default(false) | bool} if resp.status == 200 else
+        {''error'': ''Home Assistant refused it: '' ~ (resp.content | string)[:300]} }}'
+  - stop: done
+    response_variable: result
+cancel_scheduled_action:
+  alias: Cancel scheduled action
+  icon: mdi:calendar-remove
+  mode: queued
+  description: Cancels (deletes) an action Emma scheduled earlier, e.g. 'cancel the lamp at 10 pm', 'don't turn the lamp off
+    tonight', 'stop turning the lamp on in the mornings'. Give a few words from it, like 'lamp 12:42' or 'lamp 6:30'.
+  fields:
+    name:
+      description: A few words from the scheduled action, e.g. 'lamp 10:00 PM'
+      required: true
+      example: lamp 10:00 PM
+      selector:
+        text: {}
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ context.user_id is not none and context.user_id not in ["YOUR_ADMIN_USER_ID"] }}'
+    then:
+    - variables:
+        result:
+          error: Only an administrator can do that.
+    - stop: not admin
+      response_variable: result
+  - variables:
+      found: |-
+        {%- set stop = ['the', 'for', 'at', 'on', 'my', 'this', 'that', 'tonight', 'today', 'tomorrow', 'automation', 'automations', 'please', 'one', 'a', 'an', 'to', 'of', 'and', 'pm', 'am', 'emma', 'emma:'] -%}
+        {%- set w = (name | default('') | lower).replace(',', ' ').split() | reject('in', stop) | list -%}
+        {%- set ns = namespace(best=0, r=[]) -%}{%- for s in states.automation -%}
+        {%- set hay = (s.name ~ ' ' ~ s.entity_id) | lower -%}{%- set n = w | select('in', hay) | list | length -%}
+        {%- if n > ns.best %}{% set ns.best = n %}{% set ns.r = [s.entity_id] %}{% elif n == ns.best and n > 0 %}{% set ns.r = ns.r + [s.entity_id] %}{% endif -%}
+        {%- endfor %}{{ ns.r }}
+  - variables:
+      found: '{{ found | select(''is_state_attr'', ''id'', none) | list if false else found | reject(''match'', ''x'') | list
+        | select(''in'', states.automation | selectattr(''attributes.id'', ''match'', ''emma_(custom_)?[0-9]'') | map(attribute=''entity_id'')
+        | list) | list }}'
+  - if:
+    - condition: template
+      value_template: '{{ found | length != 1 }}'
+    then:
+    - variables:
+        result: '{{ {''error'': (''Nothing Emma scheduled matches that.'' if not found else ''Several match; ask which one.''),
+          ''matches'': found | map(''state_attr'', ''friendly_name'') | list, ''everything_emma_scheduled'': states.automation
+          | selectattr(''attributes.id'', ''match'', ''emma_(custom_)?[0-9]'') | map(attribute=''name'') | list} }}'
+    - stop: no match
+      response_variable: result
+  - variables:
+      aname: '{{ state_attr(found[0], ''friendly_name'') }}'
+  - action: rest_command.emma_ha_delete
+    data:
+      path: config/automation/config/{{ state_attr(found[0], 'id') }}
+    response_variable: resp
+  - variables:
+      result: '{{ {''cancelled'': aname} if resp.status == 200 else {''error'': ''Could not cancel it.''} }}'
+  - stop: done
+    response_variable: result

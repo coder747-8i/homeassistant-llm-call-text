@@ -1,0 +1,34 @@
+- id: emma_claude_code_messages
+  alias: 'Emma: messages from Claude Code'
+  description: Claude Code (on any computer) posts here when it finishes something; Emma passes it on in her chat.
+    The webhook can only send you a message.
+  triggers:
+  - trigger: webhook
+    webhook_id: claude-code-CHANGE-ME-to-a-long-random-string
+    allowed_methods:
+    - POST
+    local_only: false
+  actions:
+  - event: emma_call_message
+    event_data:
+      message: '{%- set j = trigger.json if trigger.json is defined and trigger.json is mapping else {} -%}
+
+        {%- set f = trigger.data if trigger.data is defined and trigger.data is mapping else {} -%}
+
+        {%- set msg = (j.message | default(f.message | default(''''))) | string | trim -%}
+
+        {%- set project = (j.project | default(f.project | default(''''))) | string | trim -%}
+
+        {%- set kind = (j.kind | default(f.kind | default(''done''))) | string | lower | trim -%}
+
+        {%- set where = ('' on '' ~ project) if project else '''' -%}
+
+        {%- set intro = {''done'': ''Claude Code has finished'' ~ where ~ ''.'', ''question'': ''Claude Code needs
+        you'' ~ where ~ ''.'', ''update'': ''An update from Claude Code'' ~ where ~ ''.'', ''error'': ''Claude Code
+        ran into a problem'' ~ where ~ ''.''} -%}
+
+        {{ intro[kind] if kind in intro else ''A message from Claude Code'' ~ where ~ ''.'' }}{{ ("\n\nHere''s what
+        it said: " ~ msg[:3500]) if msg else '''' }}'
+  mode: queued
+  max: 20
+

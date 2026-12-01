@@ -9,7 +9,7 @@ import time
 import aiohttp
 from livekit import rtc
 
-from .config import Config
+from .config import Config, fill_greeting
 from .matrix import Matrix, MatrixError
 from .pipeline import VoicePipeline
 from .rtc_events import (
@@ -117,8 +117,9 @@ class CallSession:
     async def _greet(self) -> None:
         await asyncio.sleep(0.6)  # let the caller's side subscribe to her voice
         if self.pipeline:
-            log.info("greeting: %s", self.cfg.call.greeting)
-            self.pipeline.say(self.cfg.call.greeting)
+            text = fill_greeting(self.cfg.call.greeting, self.cfg.name, self.cfg.text.owner_name)
+            log.info("greeting: %s", text)
+            self.pipeline.say(text)
 
     # ---------- LiveKit events ----------
     def _on_track_subscribed(self, track, publication, participant) -> None:
