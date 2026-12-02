@@ -61,6 +61,10 @@ call:
   # {greeting} = Good morning / Good afternoon / Good evening (time of the call),
   # {owner} = text.owner_name, {name} = the assistant's name
   greeting: "{greeting}, {owner}."
+  # When Home Assistant asks her to call you (event with call: true): she rings this long, says
+  # call_intro + the message when you pick up, and texts it instead if you don't.
+  ring_timeout_s: 45
+  call_intro: "Hi {owner}, it's {name}."
   # How long you must pause before Emma answers. Lower = snappier, but she may
   # cut in when you pause mid-sentence.
   end_silence_ms: 700

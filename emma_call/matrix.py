@@ -253,7 +253,8 @@ class Matrix:
             raise MatrixError(f"could not read room state: {resp.message}")
         return resp.events
 
-    async def put_state(self, room_id: str, event_type: str, content: dict, state_key: str) -> None:
+    async def put_state(self, room_id: str, event_type: str, content: dict, state_key: str) -> str | None:
+        """Set a state event; returns its event ID."""
         resp = await self.client.room_put_state(room_id, event_type, content, state_key=state_key)
         if isinstance(resp, nio.RoomPutStateError):
             hint = ""
@@ -263,6 +264,19 @@ class Matrix:
                     "in Element X, or let members send org.matrix.msc3401.call.member events)"
                 )
             raise MatrixError(f"could not set {event_type}: {resp.message}{hint}")
+        return getattr(resp, "event_id", None)
+
+    async def send_event(self, room_id: str, event_type: str, content: dict) -> str | None:
+        """Send any room event (e.g. a call ring); returns its event ID, None if it failed."""
+        try:
+            resp = await self.client.room_send(room_id, event_type, content)
+            if isinstance(resp, nio.RoomSendError):
+                log.warning("could not send %s: %s", event_type, resp.message)
+                return None
+            return getattr(resp, "event_id", None)
+        except Exception as err:
+            log.warning("could not send %s: %s", event_type, err)
+            return None
 
     async def send_notice(self, room_id: str, text: str) -> None:
         await self.send_text(room_id, text, notice=True)

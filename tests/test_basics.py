@@ -12,6 +12,7 @@ from emma_call.rtc_events import (
     CALL_MEMBER_EVENT_TYPE,
     active_members,
     build_membership_content,
+    build_ring_events,
     membership_state_key,
 )
 from emma_call.services import WhisperSTT, clean_for_speech, split_sentences, wav_to_pcm16
@@ -194,3 +195,12 @@ def test_wav_to_pcm16():
     stereo = np.stack([tone, tone], axis=1).reshape(-1)
     out = np.frombuffer(wav_to_pcm16(_wav_bytes(stereo, 24000, channels=2), 24000), dtype="<i2")
     assert len(out) == 24000 and np.abs(out.astype(int) - tone).max() <= 1
+
+
+def test_build_ring_events():
+    events = dict(build_ring_events("$member", 1000, 45000))
+    note = events["org.matrix.msc4075.rtc.notification"]
+    assert note["notification_type"] == "ring" and note["lifetime"] == 45000
+    assert note["m.relates_to"] == {"rel_type": "m.reference", "event_id": "$member"}
+    assert events["org.matrix.msc4075.call.notify"]["notify_type"] == "ring"
+    assert "m.relates_to" not in dict(build_ring_events(None, 1000))["org.matrix.msc4075.rtc.notification"]

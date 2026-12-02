@@ -84,6 +84,10 @@ class CallConfig:
     barge_in_ms: int = 350
     # Leave the call when no other participant is connected for this long.
     alone_timeout_s: float = 20.0
+    # Emma calling you (a Home Assistant message with call: true): how long she rings before
+    # giving up and texting the message instead, and what she says first when you pick up.
+    ring_timeout_s: float = 45.0
+    call_intro: str = "Hi {owner}, it's {name}."
 
 
 @dataclass

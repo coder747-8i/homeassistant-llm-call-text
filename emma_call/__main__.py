@@ -26,7 +26,7 @@ from .clock import set_home_timezone, with_greeting
 from .config import Config, load_config
 from .ha_messages import HomeAssistantMessages
 from .matrix import Matrix
-from .services import HomeAssistantBrain
+from .services import HomeAssistantBrain, remember_line
 
 log = logging.getLogger("emma_call")
 
@@ -162,6 +162,9 @@ class App:
                 if room_id is None:
                     continue
                 self.watcher(room_id)
+            if data.get("call") and self.cfg.call.enabled:
+                self.spawn(self._call_or_text(room_id, user, text))
+                continue
             log.info("message from Home Assistant to %s: %s", user, text)
             sent = await self.matrix.send_text(room_id, text)
             reply_id = str(data.get("reply_id") or "")
@@ -174,6 +177,20 @@ class App:
                         pass
                 except Exception:
                     pass
+
+    async def _call_or_text(self, room_id: str, user: str, text: str) -> None:
+        """Home Assistant asked Emma to call: ring them; if they don't pick up, text it instead."""
+        log.info("calling %s for Home Assistant: %s", user, text)
+        try:
+            answered = await self.watcher(room_id).call_out(text)
+        except Exception as err:
+            log.warning("call to %s failed: %s", user, err)
+            answered = False
+        if not answered:
+            log.info("%s didn't pick up; texting instead", user)
+            await self.matrix.send_text(room_id, f"I tried to call you. {text}")
+            if self._memory_url():
+                await remember_line(self.http, self._memory_url(), "notice", "assistant", f"(called, no answer) {text}")
 
     async def on_text(self, room_id: str, sender: str, body: str, event_id: str | None,
                       reply_to: str | None = None) -> None:

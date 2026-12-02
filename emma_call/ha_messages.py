@@ -6,6 +6,8 @@ In a Home Assistant automation or script:
       event_data:
         message: "Good morning! You have one task today: change the air filter."
         # to: "@you:example.org"   optional, must be in allowed_users (default: the first one)
+        # call: true               optional: Emma CALLS you and says it; if you don't pick up
+        #                          within call.ring_timeout_s, she texts it instead
 
 The bot keeps a websocket open to Home Assistant (outbound only, so nothing needs to reach the
 bot) and reconnects by itself if Home Assistant restarts.

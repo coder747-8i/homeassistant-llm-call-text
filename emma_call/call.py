@@ -18,9 +18,10 @@ from .rtc_events import (
     CallMember,
     active_members,
     build_membership_content,
+    build_ring_events,
     membership_state_key,
 )
-from .services import HomeAssistantBrain, KokoroTTS, WhisperSTT
+from .services import HomeAssistantBrain, KokoroTTS, WhisperSTT, remember_line
 from .vad import SileroVAD
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,10 @@ class CallSession:
         self.ended = asyncio.Event()
         self.end_reason = ""
         self.state_based = True
+        # Emma calling out: what to say once they pick up (None = they called her).
+        self.outgoing: str | None = None
+        self.answered = asyncio.Event()
+        self._membership_event_id: str | None = None
 
     @property
     def identity(self) -> str:
@@ -108,11 +113,42 @@ class CallSession:
             for pub in participant.track_publications.values():
                 if pub.track is not None:
                     self._on_track_subscribed(pub.track, pub, participant)
-        self._tasks.append(asyncio.create_task(self._alone_watchdog()))
         self._tasks.append(asyncio.create_task(self._refresh_membership()))
+        if self.outgoing is not None:
+            self._tasks.append(asyncio.create_task(self._ring_and_wait()))
+            log.info("Emma is calling in %s", self.room_id)
+            return
+        self.answered.set()
+        self._tasks.append(asyncio.create_task(self._alone_watchdog()))
         if cfg.call.greeting:
             self._tasks.append(asyncio.create_task(self._greet()))
         log.info("Emma joined the call in %s", self.room_id)
+
+    async def _ring_and_wait(self) -> None:
+        """Ring the other person; when they pick up, say the message and carry on as a normal call."""
+        timeout = self.cfg.call.ring_timeout_s
+        for event_type, content in build_ring_events(self._membership_event_id, _now_ms(), int(timeout * 1000)):
+            await self.matrix.send_event(self.room_id, event_type, content)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.room and any(p.identity != self.identity for p in self.room.remote_participants.values()):
+                break
+            await asyncio.sleep(0.5)
+        else:
+            self._end("no answer")
+            return
+        self.answered.set()
+        log.info("they picked up")
+        self._tasks.append(asyncio.create_task(self._alone_watchdog()))
+        await asyncio.sleep(1.0)  # let their side subscribe to her voice
+        if self.pipeline:
+            intro = fill_greeting(self.cfg.call.call_intro, self.cfg.name, self.cfg.text.owner_name)
+            text = f"{intro} {self.outgoing}".strip()
+            log.info("calling out: %s", text)
+            if self.cfg.memory.enabled:
+                await remember_line(self.http, self.cfg.memory.url, "call", "assistant", text)
+            self.pipeline.say(text)
+            self.pipeline.brain.note_call_started()
 
     async def _greet(self) -> None:
         await asyncio.sleep(0.6)  # let the caller's side subscribe to her voice
@@ -169,12 +205,14 @@ class CallSession:
             expires_ms=DEFAULT_MEMBERSHIP_EXPIRES_MS * iteration,
             created_ts=None if initial else self._created_ts,
         )
-        await self.matrix.put_state(
+        event_id = await self.matrix.put_state(
             self.room_id,
             CALL_MEMBER_EVENT_TYPE,
             content,
             membership_state_key(self.matrix.user_id, self.matrix.device_id),
         )
+        if initial:
+            self._membership_event_id = event_id
         self._membership_published = True
 
     async def _refresh_membership(self) -> None:
@@ -284,10 +322,36 @@ class RoomWatcher:
             self.session = session
             self._session_watch = asyncio.create_task(self._watch(session, roster))
 
+    async def call_out(self, message: str) -> bool:
+        """Emma calls: ring, and say `message` when they pick up. False if nobody answered."""
+        async with self._lock:
+            if self.session:  # already on a call together: just say it
+                if self.session.pipeline:
+                    self.session.pipeline.say(message)
+                return True
+            session = CallSession(self.cfg, self.matrix, self.http, self.room_id)
+            session.state_based = False
+            session.outgoing = message
+            try:
+                await session.start([])
+            except Exception as err:
+                log.error("could not start a call: %s", err)
+                session._end(f"call failed: {err}")
+                await session.stop()
+                return False
+            self.session = session
+            self._session_watch = asyncio.create_task(self._watch(session, frozenset()))
+        answered = asyncio.create_task(session.answered.wait())
+        ended = asyncio.create_task(session.ended.wait())
+        await asyncio.wait({answered, ended}, return_when=asyncio.FIRST_COMPLETED)
+        for t in (answered, ended):
+            t.cancel()
+        return session.answered.is_set()
+
     async def _watch(self, session: CallSession, roster: frozenset) -> None:
         await session.ended.wait()
         async with self._lock:
-            if session.end_reason == "nobody else is connected":
+            if session.end_reason == "nobody else is connected" and roster:
                 self._abandoned.add(roster)
             await session.stop()
             if self.session is session:

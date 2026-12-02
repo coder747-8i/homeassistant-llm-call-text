@@ -103,7 +103,13 @@ Any automation or script can send you a chat message from the bot by firing an e
     message: "The garage door has been open for 30 minutes."
     # title: "Garage"           optional first line
     # to: "@you:example.org"    optional; must be in allowed_users (default: the first one)
+    # call: true                optional; she phones you instead (see below)
 ```
+
+With `call: true` the bot **calls you**: your phone rings in Element X, and when you pick up she
+says the message and then carries on like any call, so you can answer or ask her things. If you
+don't pick up within `call.ring_timeout_s` (45 s) she texts the message instead. Use it for "call
+me at 7", or in any automation ("call me if the alarm goes off").
 
 The bot listens over its own websocket to Home Assistant (outbound, nothing to open), reconnects by
 itself, and posts in your direct chat, so Element X notifies you. The token must belong to a

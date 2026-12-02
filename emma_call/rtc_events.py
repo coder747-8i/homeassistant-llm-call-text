@@ -79,6 +79,31 @@ def build_membership_content(
     return content
 
 
+def build_ring_events(membership_event_id: str | None, now_ms: int, lifetime_ms: int = 30000) -> list[tuple[str, dict[str, Any]]]:
+    """The events that make the other person's phone ring (Emma calling them).
+
+    Newer Element X / Element Call read the MSC4075 ``rtc.notification`` (which points at the
+    caller's membership event); older ones read ``call.notify``. Sending both rings either.
+    """
+    mentions = {"user_ids": [], "room": True}
+    notification: dict[str, Any] = {
+        "m.mentions": mentions,
+        "notification_type": "ring",
+        "sender_ts": now_ms,
+        "lifetime": lifetime_ms,
+        "m.call.intent": "audio",
+    }
+    if membership_event_id:
+        notification["m.relates_to"] = {"rel_type": "m.reference", "event_id": membership_event_id}
+    notify = {
+        "application": _CALL_APPLICATION,
+        "call_id": _ROOM_CALL_ID,
+        "m.mentions": mentions,
+        "notify_type": "ring",
+    }
+    return [("org.matrix.msc4075.rtc.notification", notification), ("org.matrix.msc4075.call.notify", notify)]
+
+
 def _preferred_livekit_service_url(content: dict[str, Any]) -> str | None:
     for key in ("foci_preferred",):
         foci = content.get(key)
