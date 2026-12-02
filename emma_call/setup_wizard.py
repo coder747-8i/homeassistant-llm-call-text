@@ -337,8 +337,9 @@ async def run_setup(config_path: str) -> int:
         oc, ow, ok_old = old.get("call", {}), old.get("whisper", {}), old.get("kokoro", {})
         calls = yes("Enable voice calls?", oc.get("enabled", True))
         whisper = {"host": ow.get("host", "127.0.0.1"), "port": ow.get("port", 10300), "language": ow.get("language", "en")}
-        kokoro = {"url": ok_old.get("url", "http://127.0.0.1:8880/v1"), "model": "kokoro",
-                  "voice": ok_old.get("voice", "bf_isabella"), "speed": ok_old.get("speed", 1.0)}
+        kokoro = {"url": ok_old.get("url", "http://127.0.0.1:8880/v1"), "model": ok_old.get("model", "kokoro"),
+                  "voice": ok_old.get("voice", "bf_isabella"), "speed": ok_old.get("speed", 1.0),
+                  "response_format": ok_old.get("response_format", "pcm")}
         if calls:
             hp = ask("Whisper (Wyoming) host:port", f"{whisper['host']}:{whisper['port']}")
             whisper["host"], _, port = hp.rpartition(":")

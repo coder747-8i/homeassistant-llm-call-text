@@ -1,0 +1,28 @@
+# Chatterbox-TTS-Server settings for Emma, installed once as /opt/emma/chatterbox/config.yaml
+# (edit that copy; it's kept on updates). Restart after changes: systemctl restart emma-chatterbox
+server:
+  host: 127.0.0.1
+  port: 8881
+model:
+  # chatterbox-turbo: 350M, fastest, ~2.3 GB VRAM, understands [laugh] [chuckle] [sigh]
+  # chatterbox: the original 0.5B model, a bit richer, slower and bigger
+  repo_id: chatterbox-turbo
+tts_engine:
+  device: cuda
+  predefined_voices_path: voices
+  reference_audio_path: reference_audio
+  default_voice_id: Emily.wav
+paths:
+  model_cache: /var/lib/emma/chatterbox/model_cache
+  output: /var/lib/emma/chatterbox/outputs
+generation_defaults:
+  temperature: 0.8
+  exaggeration: 0.5
+  cfg_weight: 0.5
+  seed: 0
+  speed_factor: 1.0
+  language: en
+audio_output:
+  format: wav
+  sample_rate: 24000
+  save_to_disk: false

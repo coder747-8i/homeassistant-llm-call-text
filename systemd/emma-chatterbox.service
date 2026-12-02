@@ -1,0 +1,18 @@
+[Unit]
+Description=Emma: Chatterbox Turbo voice engine (GPU, OpenAI-style API on 127.0.0.1:8881)
+After=network-online.target ollama.service
+
+[Service]
+User=emma
+Group=emma
+WorkingDirectory=/opt/emma/chatterbox
+Environment=HF_HOME=/var/lib/emma/chatterbox/hf PYTHONUNBUFFERED=1
+ExecStart=/opt/emma/chatterbox-venv/bin/python server.py
+# The first start downloads the model (~1-2 GB)
+TimeoutStartSec=900
+Restart=always
+RestartSec=10
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

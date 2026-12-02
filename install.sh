@@ -5,11 +5,13 @@
 #   sudo ./install.sh all      # also: Ollama (AI), SearXNG (web search), the Home Assistant
 #                              #       voice bridge and a Tailscale-only firewall
 #   sudo ./install.sh kokoro   # just one part (base whisper kokoro bridge searxng call ollama firewall)
+#   sudo ./install.sh chatterbox  # optional: a more natural GPU voice (then: sudo emma-voice chatterbox)
 #
 # Safe to run again: it updates what's there and never overwrites your config files.
 # Services (all systemd, user "emma"):
 #   emma-whisper        speech-to-text for Home Assistant + calls   tcp 10300
 #   emma-kokoro         Emma's voice engine (local only)            127.0.0.1:8880
+#   emma-chatterbox     optional GPU voice engine (local only)      127.0.0.1:8881
 #   emma-voice-bridge   Emma's voice for Home Assistant (Wyoming)   tcp 10310
 #   emma-searxng        web search for the AI                       tcp 8888
 #   emma-call           answers Element X calls                     (outbound only)
@@ -19,6 +21,9 @@ set -euo pipefail
 
 KOKORO_REF="${KOKORO_REF:-v0.10.0}"
 SEARXNG_REF="${SEARXNG_REF:-master}"
+# Chatterbox-TTS-Server and its chatterbox fork, pinned to commits that were checked.
+CHATTERBOX_SERVER_REF="${CHATTERBOX_SERVER_REF:-915ae289340e10c6047f27f47e22eae9bf350c32}"
+CHATTERBOX_REF="${CHATTERBOX_REF:-df73ac81662c9354e0d408832a876ddd72a42480}"
 WHISPER_MODEL="${WHISPER_MODEL:-small-int8}"
 PY=3.12
 
@@ -76,6 +81,7 @@ if want base; then
     ln -sf /usr/lib/*/espeak-ng-data/* /usr/share/espeak-ng-data/ 2>/dev/null || true
   fi
   config_once "$SRC/config/emma.env.example" $ETC/emma.env
+  install -m 755 "$SRC/tools/emma-voice" /usr/local/bin/emma-voice
 fi
 
 # ---------------------------------------------------------------- whisper
@@ -99,6 +105,33 @@ if want kokoro; then
   (cd $OPT/kokoro && as_emma env UV_PYTHON=$PY $UV sync -q --frozen --extra cpu --no-install-project \
      && as_emma .venv/bin/python docker/scripts/download_model.py --output api/src/models/v1_0)
   unit emma-kokoro.service
+fi
+
+# ---------------------------------------------------------------- chatterbox (optional)
+if want chatterbox; then
+  say "Chatterbox Turbo (natural GPU voice)"
+  command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1 \
+    || warn "No working GPU: Chatterbox would run on the CPU, far too slowly for calls."
+  if [ ! -d $OPT/chatterbox/.git ]; then
+    as_emma git clone -q https://github.com/devnen/Chatterbox-TTS-Server.git $OPT/chatterbox
+  else
+    as_emma git -C $OPT/chatterbox fetch -q origin
+  fi
+  as_emma git -C $OPT/chatterbox checkout -q -f "$CHATTERBOX_SERVER_REF"
+  # Python 3.10 is the version Chatterbox has wheels for. CUDA 12.1 PyTorch still supports
+  # older cards (GTX 10xx / Pascal), unlike the CUDA 12.8 builds.
+  [ -x $OPT/chatterbox-venv/bin/python ] || as_emma $UV venv -q --python 3.10 $OPT/chatterbox-venv
+  (cd $OPT/chatterbox \
+    && pip_in $OPT/chatterbox-venv --index-strategy unsafe-best-match -r requirements-nvidia.txt "setuptools<81" "numpy<2" \
+    && pip_in $OPT/chatterbox-venv --no-deps \
+         "chatterbox-tts @ git+https://github.com/devnen/chatterbox-v2.git@$CHATTERBOX_REF" \
+         s3tokenizer==0.3.0 onnx==1.16.0)
+  install -d -o emma -g emma $VAR/chatterbox
+  if [ ! -e $OPT/chatterbox/config.yaml ]; then
+    install -m 644 -o emma -g emma "$SRC/config/chatterbox.yaml" $OPT/chatterbox/config.yaml
+    echo "created $OPT/chatterbox/config.yaml"
+  fi
+  unit emma-chatterbox.service
 fi
 
 # ---------------------------------------------------------------- bridge
@@ -180,6 +213,7 @@ start() { systemctl enable -q "$1" && systemctl restart "$1" && echo "running: $
 want firewall && start emma-firewall.service
 want whisper  && start emma-whisper.service
 want kokoro   && start emma-kokoro.service
+want chatterbox && start emma-chatterbox.service
 want bridge   && start emma-voice-bridge.service
 want searxng  && start emma-searxng.service
 want ollama   && start ollama.service
@@ -198,6 +232,7 @@ fi
 echo
 echo "Done."
 echo "  Change settings:   sudo emma-call setup"
+echo "  Change the voice:  sudo emma-voice"
 echo "  Health check:      $SRC/check.sh"
 echo "  Logs:              journalctl -u emma-call -f"
 if want ollama; then echo "  Pull an AI model:  ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q6_K"; fi

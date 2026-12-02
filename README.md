@@ -66,11 +66,32 @@ firewall that only allows those ports over Tailscale.
 | `emma-call` | The bot | outbound only |
 | `emma-whisper` | Speech to text (Wyoming) | 10300 |
 | `emma-kokoro` | Voice engine | 127.0.0.1:8880 |
-| `emma-voice-bridge` | Kokoro for Home Assistant (Wyoming) | 10310 |
+| `emma-chatterbox` | Optional GPU voice engine (see below) | 127.0.0.1:8881 |
+| `emma-voice-bridge` | Emma's voice for Home Assistant (Wyoming) | 10310 |
 | `emma-searxng` | Web search (JSON) | 8888 |
 | `ollama` | AI | 11434 |
 
 `./check.sh` shows what's running.
+
+### A more natural voice (GPU)
+
+Kokoro is small and fast on the CPU. If the box has an NVIDIA GPU with about 3 GB to spare,
+[Chatterbox Turbo](https://github.com/resemble-ai/chatterbox) sounds a lot more like a real person
+(breaths, natural rhythm, even `[laugh]` and `[chuckle]`):
+
+```bash
+sudo ./install.sh chatterbox        # first start downloads the model, give it a few minutes
+emma-voice                          # lists the voices (Abigail, Alice, Emily, Olivia, ...)
+sudo emma-voice chatterbox Emily    # calls + Home Assistant now use it
+```
+
+Then pick the same voice in Home Assistant under *Settings → Voice assistants → Emma →
+Text-to-speech*. To go back: `sudo emma-voice kokoro bf_isabella`. Any 10-20 s WAV clip you have
+the rights to can be a voice too: drop it in `/opt/emma/chatterbox/voices/`.
+
+It uses the CUDA 12.1 build of PyTorch, which still supports older cards like the GTX 10 series.
+Chatterbox makes a whole sentence before sending it, so each sentence starts a moment later than
+with Kokoro; Emma speaks sentence by sentence, so only the first one waits.
 
 ## Messages from Home Assistant
 

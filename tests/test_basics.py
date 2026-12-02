@@ -14,7 +14,7 @@ from emma_call.rtc_events import (
     build_membership_content,
     membership_state_key,
 )
-from emma_call.services import WhisperSTT, clean_for_speech, split_sentences
+from emma_call.services import WhisperSTT, clean_for_speech, split_sentences, wav_to_pcm16
 
 HERE = Path(__file__).parent
 
@@ -169,3 +169,28 @@ def test_memory_store(tmp_path):
     assert store.remove_bullets("USER.md", ["cessna 120"]) == ["Flies a 1946 Cessna 120"]
     store.add_growth("Shorter answers in the morning")
     assert "Shorter answers" in store.read("SOUL.md")
+
+
+def _wav_bytes(samples: np.ndarray, rate: int, channels: int = 1) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def test_wav_to_pcm16():
+    tone = (np.sin(np.linspace(0, 200 * np.pi, 24000)) * 10000).astype(np.int16)
+    # Same rate: samples come through unchanged
+    assert wav_to_pcm16(_wav_bytes(tone, 24000), 24000) == tone.astype("<i2").tobytes()
+    # 48 kHz -> 24 kHz: half the samples
+    out = np.frombuffer(wav_to_pcm16(_wav_bytes(np.repeat(tone, 2), 48000), 24000), dtype="<i2")
+    assert len(out) == 24000 and np.abs(out.astype(int) - tone).max() < 50
+    # Stereo is mixed down to mono
+    stereo = np.stack([tone, tone], axis=1).reshape(-1)
+    out = np.frombuffer(wav_to_pcm16(_wav_bytes(stereo, 24000, channels=2), 24000), dtype="<i2")
+    assert len(out) == 24000 and np.abs(out.astype(int) - tone).max() <= 1

@@ -1,17 +1,19 @@
 [Unit]
-Description=Emma: voice for Home Assistant (Wyoming -> Kokoro, port 10310)
-After=emma-kokoro.service
+Description=Emma: voice for Home Assistant (Wyoming -> Kokoro or Chatterbox, port 10310)
+After=emma-kokoro.service emma-chatterbox.service
 Wants=emma-kokoro.service
 
 [Service]
 User=emma
 Group=emma
-EnvironmentFile=/etc/emma/emma.env
+# Defaults for Kokoro. /etc/emma/emma.env overrides them (emma-voice writes it when you switch).
 Environment=WYOMING_URI=tcp://0.0.0.0:10310 TTS_OPENAI_URL=http://127.0.0.1:8880/v1
 Environment=TTS_MODELS=kokoro TTS_STREAMING_MODELS=kokoro
-# Kokoro takes ~20 s to load; wait for it so Home Assistant finds the voices
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 90); do curl -sf http://127.0.0.1:8880/v1/audio/voices >/dev/null && exit 0; sleep 2; done; exit 1'
+EnvironmentFile=/etc/emma/emma.env
+# Wait for the voice engine to load so Home Assistant finds the voices (Chatterbox can take minutes on first start)
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 300); do curl -sf "$${TTS_OPENAI_URL}/audio/voices" >/dev/null && exit 0; sleep 2; done; exit 1'
 ExecStart=/opt/emma/voice-bridge/bin/python -m wyoming_openai
+TimeoutStartSec=660
 Restart=always
 RestartSec=5
 

@@ -58,6 +58,8 @@ class KokoroConfig:
     model: str = "kokoro"
     voice: str = "bf_isabella"
     speed: float = 1.0
+    # "pcm" streams raw audio (Kokoro). "wav" for engines that only send whole WAV files (Chatterbox).
+    response_format: str = "pcm"
 
 
 @dataclass

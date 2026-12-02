@@ -1,0 +1,62 @@
+#!/bin/bash
+# Switch Emma's voice engine and voice, for calls (emma-call) and Home Assistant (voice bridge).
+#
+#   sudo emma-voice                      # show the current voice and the ones available
+#   sudo emma-voice chatterbox Emily     # Chatterbox Turbo on the GPU (needs: sudo ./install.sh chatterbox)
+#   sudo emma-voice kokoro bf_emma       # Kokoro on the CPU
+#
+# Afterwards pick the same voice in Home Assistant: Settings > Voice assistants > Emma > Text-to-speech.
+set -euo pipefail
+YAML=/etc/emma/emma-call.yaml
+ENV=/etc/emma/emma.env
+PY=/opt/emma/emma-call/bin/python
+
+voices() { curl -sf "$1/audio/voices" | $PY -c 'import sys,json; v=json.load(sys.stdin).get("voices",[]); print(" ".join(x.get("id",x.get("name","")) if isinstance(x,dict) else x for x in v))'; }
+
+if [ $# -eq 0 ]; then
+  $PY - "$YAML" <<'PYEOF'
+import sys, yaml
+k = (yaml.safe_load(open(sys.argv[1])) or {}).get("kokoro", {})
+print(f"Now: {k.get('model', 'kokoro')} / {k.get('voice', 'bf_isabella')}  ({k.get('url', 'http://127.0.0.1:8880/v1')})")
+PYEOF
+  for e in "kokoro http://127.0.0.1:8880/v1" "chatterbox http://127.0.0.1:8881/v1"; do
+    set -- $e; v=$(voices "$2" 2>/dev/null) && echo "$1: $v" || echo "$1: not running"
+  done
+  exit 0
+fi
+
+[ "$(id -u)" = 0 ] || { echo "Run as root: sudo emma-voice $*"; exit 1; }
+engine=$1; voice=${2:-}
+case $engine in
+  kokoro)     url=http://127.0.0.1:8880/v1; fmt=pcm; stream=kokoro; voice=${voice:-bf_isabella} ;;
+  chatterbox) url=http://127.0.0.1:8881/v1; fmt=wav; stream="";    voice=${voice:-Emily} ;;
+  *) echo "Engine must be kokoro or chatterbox"; exit 1 ;;
+esac
+# Chatterbox voices are file names
+[ $engine = chatterbox ] && [[ $voice != *.wav ]] && voice="$voice.wav"
+
+have=$(voices $url) || { echo "$engine isn't answering on $url (systemctl status emma-$engine)"; exit 1; }
+[[ " $have " == *" $voice "* ]] || { echo "No voice '$voice' in $engine. Have: $have"; exit 1; }
+
+# Calls and texts
+$PY - "$YAML" "$engine" "$url" "$voice" "$fmt" <<'PYEOF'
+import sys, yaml
+path, engine, url, voice, fmt = sys.argv[1:]
+cfg = yaml.safe_load(open(path)) or {}
+cfg.setdefault("kokoro", {}).update(url=url, model=engine, voice=voice, response_format=fmt)
+with open(path, "w") as f:
+    yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+PYEOF
+
+# Home Assistant (voice bridge): the chosen voice first, so it's the default
+others=$(for v in $have; do [ "$v" != "$voice" ] && echo -n " $v"; done)
+setenv() { if grep -q "^$1=" $ENV; then sed -i "s|^$1=.*|$1=$2|" $ENV; else echo "$1=$2" >> $ENV; fi; }
+setenv TTS_OPENAI_URL "$url"
+setenv TTS_MODELS "$engine"
+setenv TTS_STREAMING_MODELS "$stream"
+setenv TTS_VOICES "$voice$others"
+
+systemctl restart emma-call
+systemctl cat emma-voice-bridge >/dev/null 2>&1 && systemctl restart emma-voice-bridge
+echo "Emma now speaks with $engine / $voice."
+echo "In Home Assistant, pick '$voice' under Settings > Voice assistants > Emma > Text-to-speech."
